@@ -49,7 +49,7 @@ var view_buttons: Array[Button] = []
 
 func _ready() -> void:
 	print("==================================================")
-	print("Football Manager 3D & 2D Match Viewer (Stage 4.5A)")
+	print("Football Manager 3D & 2D Match Viewer (Stage 4.5B)")
 	print("==================================================")
 
 	view_buttons = [

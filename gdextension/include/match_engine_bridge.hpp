@@ -55,6 +55,7 @@ public:
     [[nodiscard]] Dictionary get_match_metadata() const;
     [[nodiscard]] Dictionary get_tick_hud_state(int tick) const;
     [[nodiscard]] Array get_match_events() const;
+    [[nodiscard]] PackedFloat32Array get_events_packed() const;
     [[nodiscard]] int get_total_ticks() const;
     [[nodiscard]] int get_checkpoint_count() const;
     [[nodiscard]] double get_last_sim_time_ms() const;

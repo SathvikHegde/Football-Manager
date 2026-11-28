@@ -131,6 +131,7 @@ void MatchEngineBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_match_metadata"), &MatchEngineBridge::get_match_metadata);
     ClassDB::bind_method(D_METHOD("get_tick_hud_state", "tick"), &MatchEngineBridge::get_tick_hud_state);
     ClassDB::bind_method(D_METHOD("get_match_events"), &MatchEngineBridge::get_match_events);
+    ClassDB::bind_method(D_METHOD("get_events_packed"), &MatchEngineBridge::get_events_packed);
     ClassDB::bind_method(D_METHOD("get_total_ticks"), &MatchEngineBridge::get_total_ticks);
     ClassDB::bind_method(D_METHOD("get_checkpoint_count"), &MatchEngineBridge::get_checkpoint_count);
     ClassDB::bind_method(D_METHOD("get_last_sim_time_ms"), &MatchEngineBridge::get_last_sim_time_ms);
@@ -262,6 +263,50 @@ Array MatchEngineBridge::get_match_events() const {
         arr[static_cast<int64_t>(i)] = d;
     }
     return arr;
+}
+
+PackedFloat32Array MatchEngineBridge::get_events_packed() const {
+    constexpr std::size_t FLOATS_PER_EVENT = 6;
+    const auto& raw_events = recording_.events();
+
+    PackedFloat32Array packed;
+    if (raw_events.empty()) {
+        return packed;
+    }
+
+    const bool already_sorted = std::is_sorted(
+        raw_events.begin(), raw_events.end(),
+        [](const fm::MatchEvent& a, const fm::MatchEvent& b) {
+            return a.tick < b.tick;
+        });
+
+    std::vector<fm::MatchEvent> sorted_copy;
+    const std::vector<fm::MatchEvent>& evts = [&]() -> const std::vector<fm::MatchEvent>& {
+        if (already_sorted) {
+            return raw_events;
+        }
+        sorted_copy = raw_events;
+        std::stable_sort(
+            sorted_copy.begin(), sorted_copy.end(),
+            [](const fm::MatchEvent& a, const fm::MatchEvent& b) {
+                return a.tick < b.tick;
+            });
+        return sorted_copy;
+    }();
+
+    packed.resize(static_cast<int64_t>(evts.size() * FLOATS_PER_EVENT));
+    float* dst = packed.ptrw();
+    for (std::size_t i = 0; i < evts.size(); ++i) {
+        const auto& evt = evts[i];
+        const std::size_t base = i * FLOATS_PER_EVENT;
+        dst[base + 0] = static_cast<float>(evt.tick);
+        dst[base + 1] = static_cast<float>(static_cast<uint8_t>(evt.type));
+        dst[base + 2] = static_cast<float>(evt.primary_slot);
+        dst[base + 3] = static_cast<float>(evt.secondary_slot);
+        dst[base + 4] = evt.location.x;
+        dst[base + 5] = evt.location.y;
+    }
+    return packed;
 }
 
 int MatchEngineBridge::get_total_ticks() const {

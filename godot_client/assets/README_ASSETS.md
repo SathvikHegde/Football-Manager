@@ -1,0 +1,35 @@
+# 3D Character & Animation Asset Checklist (Stage 4.5B)
+
+This project supports drop-in Mixamo/glTF/FBX humanoid character rigs and animations with zero code edits, while falling back cleanly to procedural capsule rigs when assets are absent.
+
+## 1. Supported Character Mesh Paths (Priority Order)
+1. `res://assets/characters/footballer.glb` (optional single-file glTF bundle with embedded clips)
+2. `res://assets/models/player.fbx` (currently active Mixamo `mixamorig5_*` rig with separate `Ch38_Shirt`, `Ch38_Shorts`, `Ch38_Socks`, `Ch38_Body`, `Ch38_Shoes`, `Ch38_Hair`, `Ch38_Eyelashes` meshes)
+
+## 2. Orientation & Scale Contract
+- **Units:** `1.0 unit = 1.0 meter` (`~1.78 m` standing height).
+- **Forward Axis:** External Mixamo/FBX/glTF rigs face `+Z` by default. `PlayerVisual3D` exposes `@export var model_yaw_offset_rad: float = PI` on `ModelPivot` to rotate `+Z` assets onto Godot's `-Z` canonical forward axis (`0.0` for `-Z`-facing exports).
+- **Per-Instance Kits (`player_kit.gdshader`):** Keep shirt, shorts, and socks meshes neutral light grey/white in textures so `kit_primary`, `kit_secondary`, `shorts_color`, and `skin_tone` instance uniforms tint all 22 players via a single shared `ShaderMaterial`.
+
+## 3. Mixamo Export & Godot 4 Bone Map Checklist
+- **Export Settings (Mixamo):**
+  - Format: `FBX Binary (.fbx)` (60 or 30 FPS), Skin: `Without Skin` for animation-only files (or `With Skin` for `player.fbx`).
+  - **Prefer "In Place"** checked for locomotion (`Jog`, `Sprint`, `Walk`, `Goalkeeper Sidestep`). (`PlayerVisual3D` automatically strips horizontal XZ root drift on `mixamorig5_Hips` if exported with root motion.)
+- **Godot 4 Skeleton Compatibility:**
+  - All animation `.fbx` files must share the same bone naming as the base character (`mixamorig5_*` or Godot `SkeletonProfileHumanoid` retargeted in the `.fbx`/`.glb` Advanced Import dialog).
+
+## 4. Standardized Animation Clip Contract
+| Standardized Clip | Loaded From (`res://assets/animations/` or embedded in `.glb`) | Loop | Trigger / Usage |
+| :--- | :--- | :--- | :--- |
+| `Idle` | `Offensive Idle.fbx` / `Idle.fbx` | Loop | Standing outfielder (`v ≈ 0 m/s`) |
+| `Walk` | `Walk.fbx` / `Walking.fbx` *(falls back to `Jog` if absent)* | Loop | `BlendSpace1D` (`1.8 m/s`) |
+| `Jog` | `Jog Forward.fbx` / `Jog.fbx` | Loop | `BlendSpace1D` (`4.2 m/s`) |
+| `Sprint` | `Sprint.fbx` / `Fast Run.fbx` / `Run with ball.fbx` | Loop | `BlendSpace1D` (`7.5 m/s`) |
+| `Pass` | `Soccer Pass.fbx` / `Pass.fbx` | One-Shot | `EventType::Pass` at `T - 4` ticks |
+| `Shoot` | `Shoot.fbx` / `Soccer Shot.fbx` *(falls back to `Chip.fbx`)* | One-Shot | `EventType::Shot` at `T - 5` ticks |
+| `Tackle` | `Soccer Tackle.fbx` / `Tackle.fbx` | One-Shot | `EventType::TackleWon` at `T - 4` ticks |
+| `GK_Idle` | `Goalkeeper Idle.fbx` / `GK_Idle.fbx` | Loop | Goalkeeper ready stance (`v ≈ 0 m/s`) |
+| `GK_Dive_Right` | `Goalkeeper Diving Save.fbx` / `GK_Dive_Right.fbx` | One-Shot | `EventType::Save` (right side) at `T - 5` ticks |
+| `GK_Dive_Left` | `GK_Dive_Left.fbx` *(auto-mirrored from `GK_Dive_Right` if absent)* | One-Shot | `EventType::Save` (left side) at `T - 5` ticks |
+| `Celebrate` | `Celebrate.fbx` / `Victory.fbx` *(procedural raise fallback if absent)* | One-Shot | `EventType::Goal` at `T + 2` ticks |
+

@@ -1,9 +1,10 @@
-[gd_scene load_steps=31 format=3]
+[gd_scene load_steps=32 format=3]
 
 [ext_resource type="Script" path="res://scripts/pitch_renderer_3d.gd" id="1_pitch3d"]
 [ext_resource type="Shader" path="res://shaders/pitch_surface.gdshader" id="2_pitch_shader"]
 [ext_resource type="Shader" path="res://shaders/goal_net.gdshader" id="3_net_shader"]
 [ext_resource type="Script" path="res://scripts/camera_rig_3d.gd" id="4_cam_rig"]
+[ext_resource type="Script" path="res://scripts/animation_director.gd" id="5_anim_dir"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1"]
 sky_top_color = Color(0.22, 0.48, 0.78, 1)
@@ -372,3 +373,6 @@ transform = Transform3D(1, 0, 0, 0, 0.866025, 0.5, 0, -0.5, 0.866025, 0, 22, 38)
 current = true
 fov = 38.0
 far = 400.0
+
+[node name="AnimationDirector" type="Node" parent="."]
+script = ExtResource("5_anim_dir")

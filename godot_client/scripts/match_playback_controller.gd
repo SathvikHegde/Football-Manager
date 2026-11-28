@@ -33,15 +33,18 @@ var current_view_mode: int = CamRigScript.CameraMode.BROADCAST
 var pos_arr: Array[Vector2] = []
 var facing_arr: Array[float] = []
 var stamina_arr: Array[float] = []
+var speed_arr: Array[float] = []
 
 func _init() -> void:
 	pos_arr.resize(22)
 	facing_arr.resize(22)
 	stamina_arr.resize(22)
+	speed_arr.resize(22)
 	for i in range(22):
 		pos_arr[i] = Vector2.ZERO
 		facing_arr[i] = 0.0
 		stamina_arr[i] = 1.0
+		speed_arr[i] = 0.0
 
 func setup(
 	p_view_2d: Node2D,
@@ -90,7 +93,8 @@ func run_new_match(seed: int) -> void:
 	total_frames = bridge.get_total_ticks()
 	current_frame_float = 0.0
 	if pitch_3d:
-		pitch_3d.reset_motion_state()
+		pitch_3d.refresh_events(bridge)
+		pitch_3d.reset_motion_state(0)
 
 	var meta: Dictionary = bridge.get_match_metadata()
 	print("[GDExtension] Simulated 90m match (seed=%d, ticks=%d, checkpoints=%d, final=%d-%d, time=%.1f ms)" % [
@@ -144,7 +148,7 @@ func restart() -> void:
 	current_frame_float = 0.0
 	is_playing = true
 	if pitch_3d:
-		pitch_3d.reset_motion_state()
+		pitch_3d.reset_motion_state(0)
 	emit_signal("playback_state_changed", is_playing, playback_speed)
 	_update_views_for_frame(0.0, true)
 
@@ -181,7 +185,8 @@ func apply_rollback(team_id: int, formation_id: int, def_line: float, pressing: 
 
 	total_frames = bridge.get_total_ticks()
 	if pitch_3d:
-		pitch_3d.reset_motion_state()
+		pitch_3d.refresh_events(bridge)
+		pitch_3d.reset_motion_state(target_tick)
 	if match_hud:
 		match_hud.setup_events(bridge.get_match_events())
 
@@ -231,13 +236,14 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 	var ball_owner := int(data_a[4])
 	var ball_teleported := false
 
-	if t_floor == t_ceil or frac < 0.001:
+	if t_floor == t_ceil:
 		ball_result = Vector3(data_a[1], data_a[2], data_a[3])
 		for i in range(22):
 			var base := 5 + i * 4
 			pos_arr[i] = Vector2(data_a[base + 0], data_a[base + 1])
 			facing_arr[i] = data_a[base + 2]
 			stamina_arr[i] = data_a[base + 3]
+			speed_arr[i] = 0.0
 	else:
 		var data_b: PackedFloat32Array = bridge.get_frame_data(t_ceil)
 		if data_b.size() < 93:
@@ -257,14 +263,17 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 			var base := 5 + i * 4
 			var p_a := Vector2(data_a[base + 0], data_a[base + 1])
 			var p_b := Vector2(data_b[base + 0], data_b[base + 1])
-			if p_a.distance_to(p_b) > 6.0:
+			var disp := p_a.distance_to(p_b)
+			if disp > 6.0:
 				pos_arr[i] = p_b
 				facing_arr[i] = data_b[base + 2]
 				stamina_arr[i] = data_b[base + 3]
+				speed_arr[i] = 0.0
 			else:
 				pos_arr[i] = p_a.lerp(p_b, frac)
 				facing_arr[i] = lerp_angle(data_a[base + 2], data_b[base + 2], frac)
 				stamina_arr[i] = lerpf(data_a[base + 3], data_b[base + 3], frac)
+				speed_arr[i] = disp / 0.05
 
 	if pitch_2d:
 		pitch_2d.update_frame_data(t_floor, ball_result, ball_owner, pos_arr, facing_arr, stamina_arr)
@@ -277,7 +286,10 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 			pos_arr,
 			facing_arr,
 			stamina_arr,
-			force_discontinuous or ball_teleported
+			force_discontinuous or ball_teleported,
+			speed_arr,
+			playback_speed,
+			is_playing
 		)
 
 	var hud_state: Dictionary = bridge.get_tick_hud_state(t_floor)

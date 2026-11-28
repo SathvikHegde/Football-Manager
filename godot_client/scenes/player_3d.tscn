@@ -1,4 +1,6 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/player_visual_3d.gd" id="1_player_vis"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_torso"]
 albedo_color = Color(0.117647, 0.533333, 0.898039, 1)
@@ -41,22 +43,25 @@ radial_segments = 12
 rings = 1
 
 [node name="Player3D" type="Node3D"]
+script = ExtResource("1_player_vis")
 
 [node name="ModelPivot" type="Node3D" parent="."]
 
-[node name="TorsoMesh" type="MeshInstance3D" parent="ModelPivot"]
+[node name="FallbackRig" type="Node3D" parent="ModelPivot"]
+
+[node name="TorsoMesh" type="MeshInstance3D" parent="ModelPivot/FallbackRig"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
 mesh = SubResource("CapsuleMesh_torso")
 
-[node name="ShortsMesh" type="MeshInstance3D" parent="ModelPivot"]
+[node name="ShortsMesh" type="MeshInstance3D" parent="ModelPivot/FallbackRig"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.36, 0)
 mesh = SubResource("CapsuleMesh_shorts")
 
-[node name="HeadMesh" type="MeshInstance3D" parent="ModelPivot"]
+[node name="HeadMesh" type="MeshInstance3D" parent="ModelPivot/FallbackRig"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.635, 0)
 mesh = SubResource("SphereMesh_head")
 
-[node name="FacingCone" type="MeshInstance3D" parent="ModelPivot"]
+[node name="FacingCone" type="MeshInstance3D" parent="ModelPivot/FallbackRig"]
 transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1.56, -0.17)
 mesh = SubResource("CylinderMesh_cone")
 
@@ -69,4 +74,3 @@ outline_size = 8
 pixel_size = 0.012
 modulate = Color(1, 1, 1, 0.95)
 outline_modulate = Color(0, 0, 0, 0.9)
-

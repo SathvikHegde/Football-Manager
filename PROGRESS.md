@@ -1,6 +1,6 @@
 # Football Manager - Build & Stage Progress
 
-- **Current Status:** Stage 4.5A COMPLETE. (3D Match Viewer Core; Engine v0.4.0-stage4)
+- **Current Status:** Stage 4.5B COMPLETE. (3D Character Rig, AnimationTree & Event Look-Ahead; Engine v0.4.0-stage4)
 - **Godot Setup:** Godot 4.7.2 (`C:\Programs\Godot\Godot_v4.7.2-stable_win64_console.exe`).
 - **godot-cpp:** `gdextension/godot-cpp` with `GODOTCPP_USE_STATIC_CPP=OFF` (`/MD`/`/MDd`).
 
@@ -23,6 +23,12 @@ cmd.exe /c "call `"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxi
 & "C:\Programs\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path godot_client --quit-after 30
 & "C:\Programs\Godot\Godot_v4.7.2-stable_win64_console.exe" --path godot_client
 ```
+
+### Stage 4.5B Summary
+- **Read-Only Packed Event Bridge (`gdextension/`):** Added `MatchEngineBridge::get_events_packed()` returning chronologically sorted 6-float-per-event tuples (`tick`, `event_type`, `primary_slot`, `secondary_slot`, `location.x`, `location.y`) via `PackedFloat32Array`, refreshed on match load and after `rollback_and_resimulate()`.
+- **Pre-Computed Event Look-Ahead Director (`godot_client/scripts/animation_director.gd`):** Implemented `AnimationDirector` inside `pitch_3d.tscn` dispatching `Pass` (`T - 4`), `Shoot` (`T - 5`), `Tackle` (`T - 4`), `GK_Dive_Left` / `GK_Dive_Right` (`T - 5` using `(p_ball(T) - p_gk(T)) · r_gk(T)`), and `Celebrate` (`T + 2` for scorer + teammates within `15 m`), with `> 4x` non-essential filtering and binary-search cursor reset + one-shot abort on scrub/restart/rollback.
+- **Skinned 3D Character Rig, `AnimationTree` & Per-Instance Kit Shader (`godot_client/`):** Added `player_kit.gdshader` (`kit_primary`, `kit_secondary`, `shorts_color`, `skin_tone` instance uniforms), `PlayerVisual3D` (`player_visual_3d.gd` + `player_3d.tscn`), and `godot_client/assets/README_ASSETS.md`. Loads `assets/models/player.fbx` (or `assets/characters/footballer.glb`) with `assets/animations/*.fbx`, strips horizontal root drift, mirrors `Goalkeeper Diving Save.fbx` into `GK_Dive_Left`/`GK_Dive_Right`, drives `BlendSpace1D` (`Idle/Walk/Jog/Sprint`) + `TimeScale` + `ActionOneShot` via `AnimationTree`, and falls back safely to animated capsule rigs when assets are absent.
+- **Verification:** Zero edits to `core/`; `ctest --preset windows-release` (`11.89 s`) and `ctest --preset windows-debug` (`23.10 s`) passed `100%`; `fm_sim_cli.exe --validate` matched Stage 4 baselines (`4.39 s` equal, `4.50 s` +4 lead); Godot headless smoke test (`--quit-after 30`) and automated Stage 4.5B parity/look-ahead/scrub/rollback checks exited `0` with zero script, shader, or resource-leak errors.
 
 ### Stage 4.5A Summary
 - **Shared Playback Controller & Runtime 2D/3D Toggle (`godot_client/`):** Extracted match simulation lifecycle, frame interpolation with `> 6.0 m` teleport-snap guard, speed selection (`1x`/`2x`/`4x`/`8x`/`16x`), timeline scrubbing/stepping, and tactical rollback coordination into `MatchPlaybackController` (`godot_client/scripts/match_playback_controller.gd`), driving both `ViewContainer2D` (`pitch_view.tscn` / `pitch_renderer.gd`) and `ViewContainer3D` (`pitch_3d.tscn` / `pitch_renderer_3d.gd`) in `main.tscn` & `main.gd`.
