@@ -18,7 +18,6 @@ const BALL_RADIUS: float = 0.11
 var player_nodes: Array[PlayerVisScript] = []
 var ball_shadow_mat: ShaderMaterial = null
 var prev_ball_xz: Vector3 = Vector3.ZERO
-var last_ball_tick: int = -100
 var has_prev_ball: bool = false
 
 func _ready() -> void:
@@ -47,7 +46,6 @@ func refresh_events(bridge: Node) -> void:
 
 func reset_motion_state(target_tick: int = 0) -> void:
 	has_prev_ball = false
-	last_ball_tick = -100
 	if ball_mesh:
 		ball_mesh.basis = Basis.IDENTITY
 	for p_node in player_nodes:
@@ -66,7 +64,8 @@ func update_frame_data(
 	p_discontinuous: bool = false,
 	p_speeds: Array[float] = [],
 	p_playback_speed: float = 1.0,
-	p_is_playing: bool = true
+	p_is_playing: bool = true,
+	p_ball_teleported: bool = false
 ) -> void:
 	var dt: float = clampf(get_process_delta_time(), 0.001, 0.1)
 	var ball_3d := Vector3(p_ball_pos.x, maxf(0.0, p_ball_pos.z) + BALL_RADIUS, -p_ball_pos.y)
@@ -76,18 +75,20 @@ func update_frame_data(
 		ball_root.position = ball_xz
 	if ball_mesh:
 		ball_mesh.position = Vector3(0.0, maxf(0.0, p_ball_pos.z) + BALL_RADIUS, 0.0)
-		if has_prev_ball and not p_discontinuous and abs(p_tick - last_ball_tick) <= 2:
+		if has_prev_ball and not p_discontinuous and not p_ball_teleported:
 			var delta_p := ball_xz - prev_ball_xz
 			delta_p.y = 0.0
 			var dist := delta_p.length()
 			if dist > 0.0005 and dist <= 6.0:
 				var roll_axis := Vector3.UP.cross(delta_p / dist)
 				if roll_axis.length_squared() > 0.0001:
-					var roll_angle := dist / BALL_RADIUS
+					var roll_factor := 1.0
+					if p_ball_pos.z > 0.25:
+						roll_factor = lerpf(1.0, 0.30, clampf((p_ball_pos.z - 0.25) / 0.75, 0.0, 1.0))
+					var roll_angle := (dist / BALL_RADIUS) * roll_factor
 					ball_mesh.basis = (Basis(roll_axis.normalized(), roll_angle) * ball_mesh.basis).orthonormalized()
 
 	prev_ball_xz = ball_xz
-	last_ball_tick = p_tick
 	has_prev_ball = true
 
 	if ball_shadow:

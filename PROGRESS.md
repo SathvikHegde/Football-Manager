@@ -1,6 +1,6 @@
 # Football Manager - Build & Stage Progress
 
-- **Current Status:** Stage 4.5B COMPLETE. (3D Character Rig, AnimationTree & Event Look-Ahead; Engine v0.4.0-stage4)
+- **Current Status:** Phase R1 COMPLETE. (Client Visual, Animation, Shader & HUD Remediation; Engine v0.4.0-stage4)
 - **Godot Setup:** Godot 4.7.2 (`C:\Programs\Godot\Godot_v4.7.2-stable_win64_console.exe`).
 - **godot-cpp:** `gdextension/godot-cpp` with `GODOTCPP_USE_STATIC_CPP=OFF` (`/MD`/`/MDd`).
 
@@ -23,6 +23,15 @@ cmd.exe /c "call `"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxi
 & "C:\Programs\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path godot_client --quit-after 30
 & "C:\Programs\Godot\Godot_v4.7.2-stable_win64_console.exe" --path godot_client
 ```
+
+### Phase R1 Summary (Audit Remediation — Client Visual, Animation, Shader & HUD Fixes)
+- **Incremental `MatchHUD` Updates (`godot_client/scripts/match_hud.gd`):** Replaced per-tick full-array event rescanning with stateful incremental tracking (`next_event_idx`, running shot/pass/save counters, `visible_major_lines` tail capped at `MAX_LOG_LINES = 45`, `stats_dirty`/`log_dirty` flags, and backward-scrub/reset handling).
+- **2D Classic Orientation & Responsive Layout (`godot_client/scripts/pitch_renderer.gd`):** Flipped `to_screen()` Y-axis (`-sim_y * meter_scale`) and `_draw_players()` facing (`Vector2(cos(facing), -sin(facing))`) to match 3D Broadcast orientation, realigned boundary rectangles/goal boxes/corner arcs (`0..0.5*PI`, `1.5*PI..2*PI`, `0.5*PI..PI`, `PI..1.5*PI`), and added dynamic viewport-based `pitch_center` / `meter_scale` sizing on `_ready()` and `viewport.size_changed`.
+- **3D Ball Roll & Playback Continuity (`godot_client/scripts/pitch_renderer_3d.gd`, `godot_client/scripts/match_playback_controller.gd`):** Removed the `abs(p_tick - last_ball_tick) <= 2` roll gate so ball rolling works smoothly at `8x`/`16x`, added airborne roll dampening above `z > 0.25 m`, and separated explicit `is_discontinuous` from `p_ball_teleported`.
+- **`AnimationDirector` Alignment & Guards (`godot_client/scripts/animation_director.gd`):** Added `_event_tick_to_frame_index(evt_tick)` (`maxi(0, evt_tick - 1)`) for 0-based frame alignment, sampled pre-impact frames (`evt_tick - 3`, fallback `evt_tick - 2` if `ball_owner != -1`) in `_resolve_gk_dive_side()` so both `GK_Dive_Left` and `GK_Dive_Right` fire accurately, removed the `abs(current_tick - last_processed_tick) > 10` heuristic, filtered throw-in `Pass` releases (`frame[3] > 1.1` & `|loc.y| >= 33.0`), and guarded `EVT_GOAL` against celebrating on own-goal defenders.
+- **Shader, Generic Rig & Rest-Pose Mirroring (`godot_client/shaders/player_kit.gdshader`, `godot_client/scripts/player_visual_3d.gd`):** Added `has_normal_tex` uniform guard and generic `part_mode = 5` modulation, implemented per-`(albedo_tex, normal_tex)` `ShaderMaterial` caching, replaced hardcoded `Ch38_*`/`mixamorig5_*` lookups with case-insensitive substring/suffix matching, removed the dead `Walk` branch, and upgraded `_mirror_animation_x(src, sk)` to exact rest-pose skeleton-space conjugation.
+- **Responsive UI Anchoring (`godot_client/scenes/main.tscn`):** Anchored `ScoreboardBar` (top horizontal stretch), `TacticalPanel` (top-right), and `EventPanel` (right vertical stretch).
+- **Verification:** `git diff core/ gdextension/ cli_harness/ tests/` is empty; `ctest --preset windows-release --output-on-failure` passed `100%` (`43.63 s`); Godot headless smoke test (`--headless --path godot_client --quit-after 30`) exited `0`; automated headless verification passed all R1.1–R1.6 checks (`max_err = 0.000000` across 65 bones for `_mirror_animation_x`, `29` Left vs `23` Right GK dives with `0` throw-in pass leaks across 8 seeds, O(1) no-event HUD updates, 2D Y-parity & resize scaling, 8x/16x ball roll, and `1920x1080` anchor checks).
 
 ### Stage 4.5B Summary
 - **Read-Only Packed Event Bridge (`gdextension/`):** Added `MatchEngineBridge::get_events_packed()` returning chronologically sorted 6-float-per-event tuples (`tick`, `event_type`, `primary_slot`, `secondary_slot`, `location.x`, `location.y`) via `PackedFloat32Array`, refreshed on match load and after `rollback_and_resimulate()`.

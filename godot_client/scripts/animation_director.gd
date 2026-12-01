@@ -46,6 +46,9 @@ func reset_cursor(target_tick: int = 0) -> void:
 func get_trigger_count() -> int:
 	return triggers.size()
 
+static func _event_tick_to_frame_index(evt_tick: int) -> int:
+	return maxi(0, evt_tick - 1)
+
 func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 	triggers.clear()
 	var event_count: int = packed.size() / FLOATS_PER_EVENT
@@ -55,14 +58,40 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 		var evt_type := int(round(packed[base + 1]))
 		var primary_slot := int(round(packed[base + 2]))
 		var secondary_slot := int(round(packed[base + 3]))
+		var loc_x := float(packed[base + 4])
+		var loc_y := float(packed[base + 5])
+		var evt_frame := _event_tick_to_frame_index(evt_tick)
+
+		if evt_type == EVT_GOAL:
+			var is_first_half := (evt_tick <= 54000)
+			var home_scored := ((loc_x > 0.0) == is_first_half)
+			var is_own_goal := (primary_slot < 0 or primary_slot >= 22 or ((primary_slot < 11) != home_scored))
+			var celebrate_slot := primary_slot
+			if is_own_goal:
+				celebrate_slot = _resolve_own_goal_celebration_slot(bridge, evt_frame, home_scored, Vector2(loc_x, loc_y))
+			if celebrate_slot >= 0 and celebrate_slot < 22:
+				triggers.append({
+					"trigger_tick": evt_frame + GOAL_CELEBRATE_DELAY_TICKS,
+					"event_tick": evt_tick,
+					"event_type": evt_type,
+					"slot": celebrate_slot,
+					"secondary_slot": secondary_slot,
+					"action": &"Celebrate",
+					"essential": true,
+				})
+			continue
 
 		if primary_slot < 0 or primary_slot >= 22:
 			continue
 
 		match evt_type:
 			EVT_PASS:
+				if absf(loc_y) >= 33.0 and bridge and bridge.has_method("get_frame_data"):
+					var pass_frame: PackedFloat32Array = bridge.get_frame_data(evt_frame)
+					if pass_frame.size() >= 93 and pass_frame[3] > 1.1:
+						continue
 				triggers.append({
-					"trigger_tick": maxi(0, evt_tick - PASS_LEAD_TICKS),
+					"trigger_tick": maxi(0, evt_frame - PASS_LEAD_TICKS),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,
@@ -72,7 +101,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				})
 			EVT_SHOT:
 				triggers.append({
-					"trigger_tick": maxi(0, evt_tick - SHOT_LEAD_TICKS),
+					"trigger_tick": maxi(0, evt_frame - SHOT_LEAD_TICKS),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,
@@ -82,7 +111,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				})
 			EVT_TACKLE_WON:
 				triggers.append({
-					"trigger_tick": maxi(0, evt_tick - TACKLE_LEAD_TICKS),
+					"trigger_tick": maxi(0, evt_frame - TACKLE_LEAD_TICKS),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,
@@ -93,22 +122,12 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 			EVT_SAVE:
 				var dive_action := _resolve_gk_dive_side(bridge, evt_tick, primary_slot)
 				triggers.append({
-					"trigger_tick": maxi(0, evt_tick - SAVE_LEAD_TICKS),
+					"trigger_tick": maxi(0, evt_frame - SAVE_LEAD_TICKS),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,
 					"secondary_slot": secondary_slot,
 					"action": dive_action,
-					"essential": true,
-				})
-			EVT_GOAL:
-				triggers.append({
-					"trigger_tick": evt_tick + GOAL_CELEBRATE_DELAY_TICKS,
-					"event_tick": evt_tick,
-					"event_type": evt_type,
-					"slot": primary_slot,
-					"secondary_slot": secondary_slot,
-					"action": &"Celebrate",
 					"essential": true,
 				})
 
@@ -119,10 +138,35 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 	)
 	reset_cursor(0)
 
+func _resolve_own_goal_celebration_slot(bridge: Node, evt_frame: int, home_scored: bool, goal_loc: Vector2) -> int:
+	if not bridge or not bridge.has_method("get_frame_data"):
+		return -1
+	var frame: PackedFloat32Array = bridge.get_frame_data(evt_frame)
+	if frame.size() < 93:
+		return -1
+	var team_start := 0 if home_scored else 11
+	var best_slot := -1
+	var best_dist_sq := INF
+	for s in range(team_start + 1, team_start + 11):
+		var b := 5 + s * 4
+		var p := Vector2(frame[b + 0], frame[b + 1])
+		var d_sq := p.distance_squared_to(goal_loc)
+		if d_sq < best_dist_sq:
+			best_dist_sq = d_sq
+			best_slot = s
+	return best_slot
+
 func _resolve_gk_dive_side(bridge: Node, evt_tick: int, gk_slot: int) -> StringName:
 	if not bridge or not bridge.has_method("get_frame_data"):
 		return &"GK_Dive_Right"
-	var frame: PackedFloat32Array = bridge.get_frame_data(evt_tick)
+	var sample_idx: int = maxi(0, evt_tick - 3)
+	var frame: PackedFloat32Array = bridge.get_frame_data(sample_idx)
+	if frame.size() >= 93 and int(round(frame[4])) != -1:
+		var fallback_idx: int = maxi(0, evt_tick - 2)
+		if fallback_idx != sample_idx:
+			var fallback_frame: PackedFloat32Array = bridge.get_frame_data(fallback_idx)
+			if fallback_frame.size() >= 93:
+				frame = fallback_frame
 	if frame.size() < 93:
 		return &"GK_Dive_Right"
 
@@ -143,7 +187,7 @@ func process_tick(
 	force_discontinuous: bool,
 	player_nodes: Array
 ) -> void:
-	if force_discontinuous or last_processed_tick < 0 or abs(current_tick - last_processed_tick) > 10 or current_tick < last_processed_tick:
+	if force_discontinuous or last_processed_tick < 0 or current_tick < last_processed_tick:
 		for p in player_nodes:
 			if p and p.has_method("clear_one_shots"):
 				p.clear_one_shots()

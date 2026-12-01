@@ -16,9 +16,15 @@ const CENTER_CIRCLE_RADIUS: float = 9.15
 const PENALTY_SPOT_DIST: float = 11.0
 const CORNER_ARC_RADIUS: float = 1.0
 
-# Render Configuration (positioned cleanly left of MatchHUD event log panel)
-var pitch_center: Vector2 = Vector2(480, 360)
-var meter_scale: float = 7.6 # pixels per meter
+const MARGIN_LEFT: float = 20.0
+const MARGIN_RIGHT: float = 350.0
+const MARGIN_TOP: float = 92.0
+const MARGIN_BOTTOM: float = 64.0
+const APRON_METERS: float = 4.0
+
+# Render Configuration (computed dynamically from viewport rect, fallback 1280x720)
+var pitch_center: Vector2 = Vector2(475.0, 374.0)
+var meter_scale: float = 7.42
 
 # Frame Data
 var current_tick: int = 0
@@ -37,8 +43,32 @@ func _init() -> void:
 		player_facings[i] = 0.0
 		player_staminas[i] = 1.0
 
+func _ready() -> void:
+	_update_layout_metrics()
+	var vp := get_viewport()
+	if vp and not vp.size_changed.is_connected(_update_layout_metrics):
+		vp.size_changed.connect(_update_layout_metrics)
+
+func _update_layout_metrics() -> void:
+	var vp := get_viewport()
+	if not vp:
+		return
+	var vp_size := get_viewport_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return
+	var avail_w := maxf(100.0, vp_size.x - MARGIN_LEFT - MARGIN_RIGHT)
+	var avail_h := maxf(100.0, vp_size.y - MARGIN_TOP - MARGIN_BOTTOM)
+	pitch_center = Vector2(
+		MARGIN_LEFT + avail_w * 0.5,
+		MARGIN_TOP + avail_h * 0.5
+	)
+	var total_w := PITCH_LENGTH + APRON_METERS * 2.0
+	var total_h := PITCH_WIDTH + APRON_METERS * 2.0
+	meter_scale = maxf(1.0, minf(avail_w / total_w, avail_h / total_h))
+	queue_redraw()
+
 func to_screen(sim_x: float, sim_y: float) -> Vector2:
-	return pitch_center + Vector2(sim_x * meter_scale, sim_y * meter_scale)
+	return pitch_center + Vector2(sim_x * meter_scale, -sim_y * meter_scale)
 
 func update_frame_data(
 	p_tick: int,
@@ -72,7 +102,7 @@ func _draw_field_surface() -> void:
 		PITCH_WIDTH * meter_scale
 	)
 
-	var apron_margin = 4.0 * meter_scale
+	var apron_margin = APRON_METERS * meter_scale
 	var apron_rect = Rect2(
 		field_rect.position.x - apron_margin,
 		field_rect.position.y - apron_margin,
@@ -93,32 +123,32 @@ func _draw_boundary_lines() -> void:
 	var line_color = Color(1.0, 1.0, 1.0, 0.90)
 	var line_w = 2.0
 
-	var top_left = to_screen(-HALF_LENGTH, -HALF_WIDTH)
-	var bot_right = to_screen(HALF_LENGTH, HALF_WIDTH)
+	var top_left = to_screen(-HALF_LENGTH, HALF_WIDTH)
+	var bot_right = to_screen(HALF_LENGTH, -HALF_WIDTH)
 	var field_rect = Rect2(top_left, bot_right - top_left)
 
 	draw_rect(field_rect, line_color, false, line_w)
-	draw_line(to_screen(0.0, -HALF_WIDTH), to_screen(0.0, HALF_WIDTH), line_color, line_w)
+	draw_line(to_screen(0.0, HALF_WIDTH), to_screen(0.0, -HALF_WIDTH), line_color, line_w)
 	draw_arc(pitch_center, CENTER_CIRCLE_RADIUS * meter_scale, 0.0, TAU, 64, line_color, line_w)
 	draw_circle(pitch_center, 3.5, line_color)
 
 	# Home Penalty Box (Left)
-	var home_pen_top_left = to_screen(-HALF_LENGTH, -PENALTY_WIDTH * 0.5)
+	var home_pen_top_left = to_screen(-HALF_LENGTH, PENALTY_WIDTH * 0.5)
 	var home_pen_size = Vector2(PENALTY_LENGTH * meter_scale, PENALTY_WIDTH * meter_scale)
 	draw_rect(Rect2(home_pen_top_left, home_pen_size), line_color, false, line_w)
 
 	# Away Penalty Box (Right)
-	var away_pen_top_left = to_screen(HALF_LENGTH - PENALTY_LENGTH, -PENALTY_WIDTH * 0.5)
+	var away_pen_top_left = to_screen(HALF_LENGTH - PENALTY_LENGTH, PENALTY_WIDTH * 0.5)
 	var away_pen_size = Vector2(PENALTY_LENGTH * meter_scale, PENALTY_WIDTH * meter_scale)
 	draw_rect(Rect2(away_pen_top_left, away_pen_size), line_color, false, line_w)
 
 	# Home Goal Area
-	var home_ga_top_left = to_screen(-HALF_LENGTH, -GOAL_AREA_WIDTH * 0.5)
+	var home_ga_top_left = to_screen(-HALF_LENGTH, GOAL_AREA_WIDTH * 0.5)
 	var home_ga_size = Vector2(GOAL_AREA_LENGTH * meter_scale, GOAL_AREA_WIDTH * meter_scale)
 	draw_rect(Rect2(home_ga_top_left, home_ga_size), line_color, false, line_w)
 
 	# Away Goal Area
-	var away_ga_top_left = to_screen(HALF_LENGTH - GOAL_AREA_LENGTH, -GOAL_AREA_WIDTH * 0.5)
+	var away_ga_top_left = to_screen(HALF_LENGTH - GOAL_AREA_LENGTH, GOAL_AREA_WIDTH * 0.5)
 	var away_ga_size = Vector2(GOAL_AREA_LENGTH * meter_scale, GOAL_AREA_WIDTH * meter_scale)
 	draw_rect(Rect2(away_ga_top_left, away_ga_size), line_color, false, line_w)
 
@@ -130,19 +160,19 @@ func _draw_boundary_lines() -> void:
 	draw_arc(home_pen_spot, CENTER_CIRCLE_RADIUS * meter_scale, -0.92, 0.92, 32, line_color, line_w)
 	draw_arc(away_pen_spot, CENTER_CIRCLE_RADIUS * meter_scale, PI - 0.92, PI + 0.92, 32, line_color, line_w)
 
-	draw_arc(to_screen(-HALF_LENGTH, -HALF_WIDTH), CORNER_ARC_RADIUS * meter_scale, 0.0, 0.5 * PI, 16, line_color, line_w)
-	draw_arc(to_screen(-HALF_LENGTH, HALF_WIDTH), CORNER_ARC_RADIUS * meter_scale, 1.5 * PI, 2.0 * PI, 16, line_color, line_w)
-	draw_arc(to_screen(HALF_LENGTH, -HALF_WIDTH), CORNER_ARC_RADIUS * meter_scale, 0.5 * PI, PI, 16, line_color, line_w)
-	draw_arc(to_screen(HALF_LENGTH, HALF_WIDTH), CORNER_ARC_RADIUS * meter_scale, PI, 1.5 * PI, 16, line_color, line_w)
+	draw_arc(to_screen(-HALF_LENGTH, HALF_WIDTH), CORNER_ARC_RADIUS * meter_scale, 0.0, 0.5 * PI, 16, line_color, line_w)
+	draw_arc(to_screen(-HALF_LENGTH, -HALF_WIDTH), CORNER_ARC_RADIUS * meter_scale, 1.5 * PI, 2.0 * PI, 16, line_color, line_w)
+	draw_arc(to_screen(HALF_LENGTH, HALF_WIDTH), CORNER_ARC_RADIUS * meter_scale, 0.5 * PI, PI, 16, line_color, line_w)
+	draw_arc(to_screen(HALF_LENGTH, -HALF_WIDTH), CORNER_ARC_RADIUS * meter_scale, PI, 1.5 * PI, 16, line_color, line_w)
 
 	var goal_line_color = Color(0.9, 0.9, 0.9, 0.8)
 	var net_fill_color = Color(0.8, 0.8, 0.8, 0.15)
-	var h_goal_top = to_screen(-HALF_LENGTH, -GOAL_WIDTH * 0.5)
+	var h_goal_top = to_screen(-HALF_LENGTH, GOAL_WIDTH * 0.5)
 	var h_goal_rect = Rect2(h_goal_top.x - GOAL_DEPTH * meter_scale, h_goal_top.y, GOAL_DEPTH * meter_scale, GOAL_WIDTH * meter_scale)
 	draw_rect(h_goal_rect, net_fill_color, true)
 	draw_rect(h_goal_rect, goal_line_color, false, 1.5)
 
-	var a_goal_top = to_screen(HALF_LENGTH, -GOAL_WIDTH * 0.5)
+	var a_goal_top = to_screen(HALF_LENGTH, GOAL_WIDTH * 0.5)
 	var a_goal_rect = Rect2(a_goal_top.x, a_goal_top.y, GOAL_DEPTH * meter_scale, GOAL_WIDTH * meter_scale)
 	draw_rect(a_goal_rect, net_fill_color, true)
 	draw_rect(a_goal_rect, goal_line_color, false, 1.5)
@@ -187,7 +217,7 @@ func _draw_players() -> void:
 
 		draw_circle(p_pos + Vector2(1.5, 2.0), 8.5, Color(0.0, 0.0, 0.0, 0.35))
 
-		var dir = Vector2(cos(facing), sin(facing))
+		var dir := Vector2(cos(facing), -sin(facing))
 		var tip = p_pos + dir * 13.5
 		var left_wing = p_pos + dir.rotated(2.45) * 7.5
 		var right_wing = p_pos + dir.rotated(-2.45) * 7.5

@@ -29,6 +29,7 @@ var is_playing: bool = true
 var playback_speed: float = 1.0
 var is_scrubbing: bool = false
 var current_view_mode: int = CamRigScript.CameraMode.BROADCAST
+var last_dispatched_tick: int = -1
 
 var pos_arr: Array[Vector2] = []
 var facing_arr: Array[float] = []
@@ -92,6 +93,7 @@ func run_new_match(seed: int) -> void:
 	bridge.simulate_full_match()
 	total_frames = bridge.get_total_ticks()
 	current_frame_float = 0.0
+	last_dispatched_tick = -1
 	if pitch_3d:
 		pitch_3d.refresh_events(bridge)
 		pitch_3d.reset_motion_state(0)
@@ -136,7 +138,7 @@ func step_back() -> void:
 	is_playing = false
 	current_frame_float = maxf(0.0, floor(current_frame_float) - 1.0)
 	emit_signal("playback_state_changed", is_playing, playback_speed)
-	_update_views_for_frame(current_frame_float, false)
+	_update_views_for_frame(current_frame_float, true)
 
 func step_forward() -> void:
 	is_playing = false
@@ -146,6 +148,7 @@ func step_forward() -> void:
 
 func restart() -> void:
 	current_frame_float = 0.0
+	last_dispatched_tick = -1
 	is_playing = true
 	if pitch_3d:
 		pitch_3d.reset_motion_state(0)
@@ -191,6 +194,7 @@ func apply_rollback(team_id: int, formation_id: int, def_line: float, pressing: 
 		match_hud.setup_events(bridge.get_match_events())
 
 	current_frame_float = float(target_tick)
+	last_dispatched_tick = -1
 	is_playing = true
 	emit_signal("playback_state_changed", is_playing, playback_speed)
 	_update_views_for_frame(current_frame_float, true)
@@ -275,6 +279,9 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 				stamina_arr[i] = lerpf(data_a[base + 3], data_b[base + 3], frac)
 				speed_arr[i] = disp / 0.05
 
+	var is_discontinuous := force_discontinuous or (last_dispatched_tick >= 0 and t_floor < last_dispatched_tick)
+	last_dispatched_tick = t_floor
+
 	if pitch_2d:
 		pitch_2d.update_frame_data(t_floor, ball_result, ball_owner, pos_arr, facing_arr, stamina_arr)
 
@@ -286,10 +293,11 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 			pos_arr,
 			facing_arr,
 			stamina_arr,
-			force_discontinuous or ball_teleported,
+			is_discontinuous,
 			speed_arr,
 			playback_speed,
-			is_playing
+			is_playing,
+			ball_teleported
 		)
 
 	var hud_state: Dictionary = bridge.get_tick_hud_state(t_floor)

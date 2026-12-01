@@ -69,15 +69,19 @@ var fallback_action_timer: float = 0.0
 var fallback_action_duration: float = 0.5
 var current_action_scale: float = 1.6
 
+const PART_GENERIC: int = 5
+const PART_HAIR: int = 6
+const PART_EYELASH: int = 7
+
 # Shared asset caches across all 22 players (cleared cleanly in _exit_tree)
 static var _cache_initialized: bool = false
 static var _active_instances: int = 0
 static var _cached_char_scene: PackedScene = null
 static var _cached_anim_lib: AnimationLibrary = null
-static var _cached_skinned_mat: ShaderMaterial = null
+static var _cached_skinned_mats: Dictionary = {}
 static var _cached_fallback_mat: ShaderMaterial = null
-static var _cached_hair_mat: StandardMaterial3D = null
-static var _cached_eyelash_mat: StandardMaterial3D = null
+static var _cached_hair_mat: BaseMaterial3D = null
+static var _cached_eyelash_mat: BaseMaterial3D = null
 static var _warned_missing_clips: bool = false
 
 func _enter_tree() -> void:
@@ -92,7 +96,7 @@ static func _clear_shared_cache() -> void:
 	_cache_initialized = false
 	_cached_char_scene = null
 	_cached_anim_lib = null
-	_cached_skinned_mat = null
+	_cached_skinned_mats.clear()
 	_cached_fallback_mat = null
 	_cached_hair_mat = null
 	_cached_eyelash_mat = null
@@ -140,6 +144,7 @@ func _ensure_shared_assets() -> void:
 	_cached_fallback_mat = ShaderMaterial.new()
 	_cached_fallback_mat.shader = KIT_SHADER
 	_cached_fallback_mat.set_shader_parameter("use_textures", false)
+	_cached_fallback_mat.set_shader_parameter("has_normal_tex", false)
 
 	var scene_path := ""
 	if ResourceLoader.exists(CHARACTER_GLB_PATH):
@@ -161,47 +166,88 @@ func _ensure_shared_assets() -> void:
 	var base_ap := _find_first_of_type(temp_inst, "AnimationPlayer") as AnimationPlayer
 
 	if sk:
-		_extract_shared_materials(sk)
-		_cached_anim_lib = _build_shared_animation_library(sk, base_ap)
+		_extract_shared_materials(temp_inst)
+		var sk_rel_path := _relative_node_path(temp_inst, sk)
+		_cached_anim_lib = _build_shared_animation_library(sk, base_ap, sk_rel_path)
 	else:
 		push_warning("[PlayerVisual3D] Character asset %s has no Skeleton3D; using fallback capsule." % scene_path)
 		_cached_char_scene = null
 
 	temp_inst.queue_free()
 
-func _extract_shared_materials(sk: Skeleton3D) -> void:
-	var shirt_node := sk.get_node_or_null("Ch38_Shirt") as MeshInstance3D
-	var sample_mesh := shirt_node if shirt_node else (_find_first_of_type(sk, "MeshInstance3D") as MeshInstance3D)
-	if sample_mesh:
-		var m := sample_mesh.get_active_material(0)
-		if m is StandardMaterial3D:
-			var sm := m as StandardMaterial3D
-			_cached_skinned_mat = ShaderMaterial.new()
-			_cached_skinned_mat.shader = KIT_SHADER
-			_cached_skinned_mat.set_shader_parameter("use_textures", sm.albedo_texture != null)
-			if sm.albedo_texture:
-				_cached_skinned_mat.set_shader_parameter("albedo_tex", sm.albedo_texture)
-			if sm.normal_texture:
-				_cached_skinned_mat.set_shader_parameter("normal_tex", sm.normal_texture)
+static func _classify_mesh_part(mesh_name: String) -> int:
+	var lower := mesh_name.to_lower()
+	if "lash" in lower:
+		return PART_EYELASH
+	if "hair" in lower:
+		return PART_HAIR
+	if "shirt" in lower or "jersey" in lower or "torso" in lower:
+		return 0
+	if "short" in lower:
+		return 1
+	if "sock" in lower:
+		return 2
+	if "body" in lower or "skin" in lower or "head" in lower or "arm" in lower or "leg" in lower:
+		return 3
+	if "shoe" in lower or "boot" in lower or "cleat" in lower:
+		return 4
+	return PART_GENERIC
 
-	var hair_node := sk.get_node_or_null("Ch38_Hair") as MeshInstance3D
-	if hair_node and hair_node.get_active_material(0) is StandardMaterial3D:
-		var hm := (hair_node.get_active_material(0) as StandardMaterial3D).duplicate() as StandardMaterial3D
-		hm.albedo_color = Color(0.14, 0.11, 0.09, 1.0)
-		hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-		hm.alpha_scissor_threshold = 0.42
-		hm.roughness = 0.85
-		_cached_hair_mat = hm
+static func _get_or_create_skinned_mat(albedo_tex: Texture2D, normal_tex: Texture2D) -> ShaderMaterial:
+	var a_id: int = albedo_tex.get_instance_id() if albedo_tex else 0
+	var n_id: int = normal_tex.get_instance_id() if normal_tex else 0
+	var key := "%d:%d" % [a_id, n_id]
+	if _cached_skinned_mats.has(key):
+		return _cached_skinned_mats[key] as ShaderMaterial
 
-	var lash_node := sk.get_node_or_null("Ch38_Eyelashes") as MeshInstance3D
-	if lash_node and lash_node.get_active_material(0) is StandardMaterial3D:
-		var lm := (lash_node.get_active_material(0) as StandardMaterial3D).duplicate() as StandardMaterial3D
-		lm.albedo_color = Color(0.08, 0.06, 0.05, 1.0)
-		lm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-		lm.alpha_scissor_threshold = 0.42
-		_cached_eyelash_mat = lm
+	var mat := ShaderMaterial.new()
+	mat.shader = KIT_SHADER
+	mat.set_shader_parameter("use_textures", albedo_tex != null)
+	mat.set_shader_parameter("has_normal_tex", normal_tex != null)
+	if albedo_tex:
+		mat.set_shader_parameter("albedo_tex", albedo_tex)
+	if normal_tex:
+		mat.set_shader_parameter("normal_tex", normal_tex)
+	_cached_skinned_mats[key] = mat
+	return mat
 
-func _build_shared_animation_library(sk: Skeleton3D, base_ap: AnimationPlayer) -> AnimationLibrary:
+static func _collect_mesh_instances(node: Node, out: Array[MeshInstance3D]) -> void:
+	if node is MeshInstance3D:
+		out.append(node as MeshInstance3D)
+	for child in node.get_children():
+		_collect_mesh_instances(child, out)
+
+func _extract_shared_materials(root_node: Node) -> void:
+	var meshes: Array[MeshInstance3D] = []
+	_collect_mesh_instances(root_node, meshes)
+	for mi in meshes:
+		var part_cls := _classify_mesh_part(mi.name)
+		var surf_cnt := mi.mesh.get_surface_count() if mi.mesh else 0
+		if part_cls == PART_HAIR:
+			if _cached_hair_mat == null and surf_cnt > 0 and mi.get_active_material(0) is BaseMaterial3D:
+				var hm := (mi.get_active_material(0) as BaseMaterial3D).duplicate() as BaseMaterial3D
+				hm.albedo_color = Color(0.14, 0.11, 0.09, 1.0)
+				hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+				hm.alpha_scissor_threshold = 0.42
+				hm.roughness = 0.85
+				_cached_hair_mat = hm
+			continue
+		if part_cls == PART_EYELASH:
+			if _cached_eyelash_mat == null and surf_cnt > 0 and mi.get_active_material(0) is BaseMaterial3D:
+				var lm := (mi.get_active_material(0) as BaseMaterial3D).duplicate() as BaseMaterial3D
+				lm.albedo_color = Color(0.08, 0.06, 0.05, 1.0)
+				lm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+				lm.alpha_scissor_threshold = 0.42
+				_cached_eyelash_mat = lm
+			continue
+
+		for s in range(maxi(1, surf_cnt)):
+			var src_mat := mi.get_active_material(s) if surf_cnt > 0 else null
+			var a_tex: Texture2D = (src_mat as BaseMaterial3D).albedo_texture if src_mat is BaseMaterial3D else null
+			var n_tex: Texture2D = (src_mat as BaseMaterial3D).normal_texture if src_mat is BaseMaterial3D else null
+			_get_or_create_skinned_mat(a_tex, n_tex)
+
+func _build_shared_animation_library(sk: Skeleton3D, base_ap: AnimationPlayer, sk_rel_path: String = "Skeleton3D") -> AnimationLibrary:
 	var lib := AnimationLibrary.new()
 	var missing_spec_clips: Array[String] = []
 
@@ -248,8 +294,6 @@ func _build_shared_animation_library(sk: Skeleton3D, base_ap: AnimationPlayer) -
 					break
 
 		if found_anim:
-			if clip_name == "Walk" and used_file != "Walk.fbx" and used_file != "Walking.fbx":
-				pass
 			if clip_name == "Shoot" and used_file == "Chip.fbx":
 				missing_spec_clips.append("Shoot (using Chip.fbx fallback)")
 			var processed := _sanitize_animation(found_anim, cfg)
@@ -282,15 +326,15 @@ func _build_shared_animation_library(sk: Skeleton3D, base_ap: AnimationPlayer) -
 		lib.add_animation("GK_Idle", lib.get_animation("Idle").duplicate())
 
 	if not lib.has_animation("GK_Dive_Left") and lib.has_animation("GK_Dive_Right"):
-		var mirrored := _mirror_animation_x(lib.get_animation("GK_Dive_Right"))
+		var mirrored := _mirror_animation_x(lib.get_animation("GK_Dive_Right"), sk)
 		lib.add_animation("GK_Dive_Left", mirrored)
 	elif not lib.has_animation("GK_Dive_Right") and lib.has_animation("GK_Dive_Left"):
-		var mirrored_r := _mirror_animation_x(lib.get_animation("GK_Dive_Left"))
+		var mirrored_r := _mirror_animation_x(lib.get_animation("GK_Dive_Left"), sk)
 		lib.add_animation("GK_Dive_Right", mirrored_r)
 
 	if not lib.has_animation("Celebrate"):
 		missing_spec_clips.append("Celebrate (using procedural victory raise)")
-		lib.add_animation("Celebrate", _build_procedural_celebrate(sk))
+		lib.add_animation("Celebrate", _build_procedural_celebrate(sk, sk_rel_path))
 
 	for req in ["Pass", "Shoot", "Tackle", "GK_Dive_Left", "GK_Dive_Right"]:
 		if not lib.has_animation(req):
@@ -334,7 +378,8 @@ static func _sanitize_animation(anim: Animation, cfg: Dictionary) -> Animation:
 		if out.track_get_type(ti) != Animation.TYPE_POSITION_3D:
 			continue
 		var path_str := String(out.track_get_path(ti))
-		if not ("Hips" in path_str):
+		var lower_path := path_str.to_lower()
+		if not ("hips" in lower_path or "pelvis" in lower_path):
 			continue
 		var kcount := out.track_get_key_count(ti)
 		if kcount <= 0:
@@ -359,20 +404,89 @@ static func _sanitize_animation(anim: Animation, cfg: Dictionary) -> Animation:
 				out.track_set_key_value(ti, k, Vector3(v0.x + dx_c, kv.y, v0.z + dz_c))
 	return out
 
-static func _mirror_animation_x(src: Animation) -> Animation:
+static func _relative_node_path(from_node: Node, to_node: Node) -> String:
+	if not to_node:
+		return "Skeleton3D"
+	var parts: PackedStringArray = []
+	var cur: Node = to_node
+	while cur and cur != from_node:
+		parts.append(String(cur.name))
+		cur = cur.get_parent()
+	parts.reverse()
+	return "/".join(parts) if not parts.is_empty() else String(to_node.name)
+
+static func _find_bone_by_suffix(sk: Skeleton3D, suffix: String) -> int:
+	if not sk:
+		return -1
+	var exact := sk.find_bone(suffix)
+	if exact >= 0:
+		return exact
+	var suffix_lower := suffix.to_lower()
+	var best_partial := -1
+	for b in range(sk.get_bone_count()):
+		var blower := sk.get_bone_name(b).to_lower()
+		if blower.ends_with(suffix_lower):
+			return b
+		if best_partial < 0 and (suffix_lower in blower):
+			best_partial = b
+	return best_partial
+
+static func _mirror_bone_name(bone_name: String) -> String:
+	if "Left" in bone_name:
+		return bone_name.replace("Left", "Right")
+	if "Right" in bone_name:
+		return bone_name.replace("Right", "Left")
+	if "left" in bone_name:
+		return bone_name.replace("left", "right")
+	if "right" in bone_name:
+		return bone_name.replace("right", "left")
+	if bone_name.ends_with("_L"):
+		return bone_name.left(bone_name.length() - 2) + "_R"
+	if bone_name.ends_with("_R"):
+		return bone_name.left(bone_name.length() - 2) + "_L"
+	if bone_name.ends_with(".L"):
+		return bone_name.left(bone_name.length() - 2) + ".R"
+	if bone_name.ends_with(".R"):
+		return bone_name.left(bone_name.length() - 2) + ".L"
+	return bone_name
+
+static func _mirror_animation_x(src: Animation, sk: Skeleton3D = null) -> Animation:
 	var dst := Animation.new()
 	dst.length = src.length
 	dst.loop_mode = src.loop_mode
 	for ti in range(src.get_track_count()):
 		var ttype := src.track_get_type(ti)
 		var path := String(src.track_get_path(ti))
-		var mirrored_path := path
-		if "Left" in path:
-			mirrored_path = path.replace("Left", "Right")
-		elif "Right" in path:
-			mirrored_path = path.replace("Right", "Left")
+		var colon_idx := path.find(":")
+		var prefix := path.substr(0, colon_idx + 1) if colon_idx >= 0 else ""
+		var bone_name := path.substr(colon_idx + 1) if colon_idx >= 0 else path
+		var mirrored_bone := _mirror_bone_name(bone_name)
+		var mirrored_path := prefix + mirrored_bone
+
 		var new_t := dst.add_track(ttype)
 		dst.track_set_path(new_t, NodePath(mirrored_path))
+
+		var use_rest_mirror := false
+		var l_i_rest_inv := Basis.IDENTITY
+		var g_i_rest := Basis.IDENTITY
+		var g_i_rest_inv := Basis.IDENTITY
+		var l_j_rest := Basis.IDENTITY
+		var g_j_rest := Basis.IDENTITY
+		var g_j_rest_inv := Basis.IDENTITY
+
+		if ttype == Animation.TYPE_ROTATION_3D and sk != null:
+			var src_idx := sk.find_bone(bone_name)
+			var dst_idx := sk.find_bone(mirrored_bone)
+			if src_idx >= 0 and dst_idx >= 0:
+				var l_i_rest := sk.get_bone_rest(src_idx).basis.orthonormalized()
+				g_i_rest = sk.get_bone_global_rest(src_idx).basis.orthonormalized()
+				l_j_rest = sk.get_bone_rest(dst_idx).basis.orthonormalized()
+				g_j_rest = sk.get_bone_global_rest(dst_idx).basis.orthonormalized()
+				l_i_rest_inv = l_i_rest.inverse()
+				g_i_rest_inv = g_i_rest.inverse()
+				g_j_rest_inv = g_j_rest.inverse()
+				use_rest_mirror = true
+
 		for k in range(src.track_get_key_count(ti)):
 			var kt := src.track_get_key_time(ti, k)
 			var kv = src.track_get_key_value(ti, k)
@@ -380,24 +494,37 @@ static func _mirror_animation_x(src: Animation) -> Animation:
 				var v := kv as Vector3
 				dst.position_track_insert_key(new_t, kt, Vector3(-v.x, v.y, v.z))
 			elif ttype == Animation.TYPE_ROTATION_3D:
-				var q := kv as Quaternion
-				dst.rotation_track_insert_key(new_t, kt, Quaternion(q.x, -q.y, -q.z, q.w))
+				var q_pose := (kv as Quaternion).normalized()
+				if use_rest_mirror:
+					var l_i_pose := Basis(q_pose)
+					var dl_i := l_i_rest_inv * l_i_pose
+					var d_global := g_i_rest * dl_i * g_i_rest_inv
+					var q_g := d_global.get_rotation_quaternion()
+					var d_mir := Basis(Quaternion(q_g.x, -q_g.y, -q_g.z, q_g.w).normalized())
+					var dl_j := g_j_rest_inv * d_mir * g_j_rest
+					var l_j_pose := (l_j_rest * dl_j).orthonormalized()
+					dst.rotation_track_insert_key(new_t, kt, l_j_pose.get_rotation_quaternion())
+				else:
+					dst.rotation_track_insert_key(new_t, kt, Quaternion(q_pose.x, -q_pose.y, -q_pose.z, q_pose.w))
 			elif ttype == Animation.TYPE_SCALE_3D:
 				dst.scale_track_insert_key(new_t, kt, kv)
 	return dst
 
-static func _build_procedural_celebrate(sk: Skeleton3D) -> Animation:
+static func _build_procedural_celebrate(sk: Skeleton3D, sk_rel_path: String = "Skeleton3D") -> Animation:
 	var anim := Animation.new()
 	anim.length = 1.8
 	anim.loop_mode = Animation.LOOP_NONE
+	if not sk:
+		return anim
 
-	var add_rot := func(bone_name: String, keys: Array) -> void:
-		var idx := sk.find_bone(bone_name)
+	var add_rot := func(bone_suffix: String, keys: Array) -> void:
+		var idx := _find_bone_by_suffix(sk, bone_suffix)
 		if idx < 0:
 			return
+		var actual_name := sk.get_bone_name(idx)
 		var rest_q := sk.get_bone_rest(idx).basis.get_rotation_quaternion()
 		var t := anim.add_track(Animation.TYPE_ROTATION_3D)
-		anim.track_set_path(t, NodePath("Skeleton3D:" + bone_name))
+		anim.track_set_path(t, NodePath(sk_rel_path + ":" + actual_name))
 		for pair in keys:
 			var kt: float = float(pair[0])
 			var euler_deg: Vector3 = pair[1]
@@ -406,11 +533,12 @@ static func _build_procedural_celebrate(sk: Skeleton3D) -> Animation:
 			))
 			anim.rotation_track_insert_key(t, kt, (rest_q * delta_q).normalized())
 
-	var hips_idx := sk.find_bone("mixamorig5_Hips")
+	var hips_idx := _find_bone_by_suffix(sk, "Hips")
 	if hips_idx >= 0:
+		var hips_name := sk.get_bone_name(hips_idx)
 		var h0 := sk.get_bone_rest(hips_idx).origin
 		var ht := anim.add_track(Animation.TYPE_POSITION_3D)
-		anim.track_set_path(ht, NodePath("Skeleton3D:mixamorig5_Hips"))
+		anim.track_set_path(ht, NodePath(sk_rel_path + ":" + hips_name))
 		anim.position_track_insert_key(ht, 0.0, h0)
 		anim.position_track_insert_key(ht, 0.25, h0 + Vector3(0.0, 0.28, 0.0))
 		anim.position_track_insert_key(ht, 0.50, h0)
@@ -418,11 +546,11 @@ static func _build_procedural_celebrate(sk: Skeleton3D) -> Animation:
 		anim.position_track_insert_key(ht, 1.05, h0)
 		anim.position_track_insert_key(ht, 1.80, h0)
 
-	add_rot.call("mixamorig5_Spine2", [[0.0, Vector3.ZERO], [0.3, Vector3(-12.0, 0.0, 0.0)], [1.1, Vector3(-10.0, 0.0, 0.0)], [1.8, Vector3.ZERO]])
-	add_rot.call("mixamorig5_LeftArm", [[0.0, Vector3.ZERO], [0.25, Vector3(-135.0, 0.0, -25.0)], [1.15, Vector3(-130.0, 0.0, -20.0)], [1.8, Vector3.ZERO]])
-	add_rot.call("mixamorig5_RightArm", [[0.0, Vector3.ZERO], [0.25, Vector3(-135.0, 0.0, 25.0)], [1.15, Vector3(-130.0, 0.0, 20.0)], [1.8, Vector3.ZERO]])
-	add_rot.call("mixamorig5_LeftForeArm", [[0.0, Vector3.ZERO], [0.25, Vector3(0.0, 0.0, -18.0)], [1.8, Vector3.ZERO]])
-	add_rot.call("mixamorig5_RightForeArm", [[0.0, Vector3.ZERO], [0.25, Vector3(0.0, 0.0, 18.0)], [1.8, Vector3.ZERO]])
+	add_rot.call("Spine2", [[0.0, Vector3.ZERO], [0.3, Vector3(-12.0, 0.0, 0.0)], [1.1, Vector3(-10.0, 0.0, 0.0)], [1.8, Vector3.ZERO]])
+	add_rot.call("LeftArm", [[0.0, Vector3.ZERO], [0.25, Vector3(-135.0, 0.0, -25.0)], [1.15, Vector3(-130.0, 0.0, -20.0)], [1.8, Vector3.ZERO]])
+	add_rot.call("RightArm", [[0.0, Vector3.ZERO], [0.25, Vector3(-135.0, 0.0, 25.0)], [1.15, Vector3(-130.0, 0.0, 20.0)], [1.8, Vector3.ZERO]])
+	add_rot.call("LeftForeArm", [[0.0, Vector3.ZERO], [0.25, Vector3(0.0, 0.0, -18.0)], [1.8, Vector3.ZERO]])
+	add_rot.call("RightForeArm", [[0.0, Vector3.ZERO], [0.25, Vector3(0.0, 0.0, 18.0)], [1.8, Vector3.ZERO]])
 	return anim
 
 func _setup_visual_rig() -> void:
@@ -445,9 +573,7 @@ func _setup_visual_rig() -> void:
 		skinned_root.name = "SkinnedRig"
 		model_pivot.add_child(skinned_root)
 
-		var sk := _find_first_of_type(skinned_root, "Skeleton3D") as Skeleton3D
-		if sk:
-			_configure_skinned_meshes(sk)
+		_configure_skinned_meshes(skinned_root)
 
 		anim_player = _find_first_of_type(skinned_root, "AnimationPlayer") as AnimationPlayer
 		if anim_player == null:
@@ -460,26 +586,31 @@ func _setup_visual_rig() -> void:
 
 		_build_animation_tree()
 
-func _configure_skinned_meshes(sk: Skeleton3D) -> void:
-	var mode_map := {
-		"Ch38_Shirt": 0,
-		"Ch38_Shorts": 1,
-		"Ch38_Socks": 2,
-		"Ch38_Body": 3,
-		"Ch38_Shoes": 4,
-	}
-	for child in sk.get_children():
-		if not (child is MeshInstance3D):
-			continue
-		var mi := child as MeshInstance3D
-		if mi.name == "Ch38_Hair" and _cached_hair_mat:
+func _configure_skinned_meshes(root_node: Node) -> void:
+	var meshes: Array[MeshInstance3D] = []
+	_collect_mesh_instances(root_node, meshes)
+	for mi in meshes:
+		var part_cls := _classify_mesh_part(mi.name)
+		if part_cls == PART_HAIR and _cached_hair_mat:
 			mi.material_override = _cached_hair_mat
-		elif mi.name == "Ch38_Eyelashes" and _cached_eyelash_mat:
+			continue
+		if part_cls == PART_EYELASH and _cached_eyelash_mat:
 			mi.material_override = _cached_eyelash_mat
-		elif _cached_skinned_mat:
-			mi.material_override = _cached_skinned_mat
-			var pmode: int = int(mode_map.get(mi.name, 0))
-			mi.set_instance_shader_parameter("part_mode", pmode)
+			continue
+
+		var surf_cnt := mi.mesh.get_surface_count() if mi.mesh else 0
+		if surf_cnt <= 1:
+			var src_mat := mi.get_active_material(0) if surf_cnt > 0 else null
+			var a_tex: Texture2D = (src_mat as BaseMaterial3D).albedo_texture if src_mat is BaseMaterial3D else null
+			var n_tex: Texture2D = (src_mat as BaseMaterial3D).normal_texture if src_mat is BaseMaterial3D else null
+			mi.material_override = _get_or_create_skinned_mat(a_tex, n_tex)
+		else:
+			for s in range(surf_cnt):
+				var src_mat := mi.get_active_material(s)
+				var a_tex: Texture2D = (src_mat as BaseMaterial3D).albedo_texture if src_mat is BaseMaterial3D else null
+				var n_tex: Texture2D = (src_mat as BaseMaterial3D).normal_texture if src_mat is BaseMaterial3D else null
+				mi.set_surface_override_material(s, _get_or_create_skinned_mat(a_tex, n_tex))
+		mi.set_instance_shader_parameter("part_mode", part_cls)
 
 func _build_animation_tree() -> void:
 	if anim_tree:
@@ -548,11 +679,12 @@ func _apply_kit_uniforms() -> void:
 			mi.set_instance_shader_parameter("part_mode", pmode)
 
 	if using_skinned_model and skinned_root:
-		var sk := _find_first_of_type(skinned_root, "Skeleton3D") as Skeleton3D
-		if sk:
-			for child in sk.get_children():
-				if child is MeshInstance3D:
-					apply_to.call(child as MeshInstance3D, -1)
+		var meshes: Array[MeshInstance3D] = []
+		_collect_mesh_instances(skinned_root, meshes)
+		for mi in meshes:
+			var part_cls := _classify_mesh_part(mi.name)
+			if part_cls != PART_HAIR and part_cls != PART_EYELASH:
+				apply_to.call(mi, -1)
 	elif _cached_fallback_mat:
 		if torso_mesh:
 			torso_mesh.material_override = _cached_fallback_mat

@@ -8,8 +8,18 @@ class_name MatchHUD
 @onready var stats_label: Label = $EventPanel/Margin/VBox/StatsLabel
 @onready var event_log: RichTextLabel = $EventPanel/Margin/VBox/EventLog
 
+const MAX_LOG_LINES: int = 45
+
 var all_events: Array = []
 var last_rendered_tick: int = -1
+var next_event_idx: int = 0
+var shots_h: int = 0
+var shots_a: int = 0
+var passes_h: int = 0
+var passes_a: int = 0
+var saves_h: int = 0
+var saves_a: int = 0
+var visible_major_lines: PackedStringArray = []
 
 const MAJOR_EVENT_TYPES := {
 	0: true,  # Kickoff
@@ -32,9 +42,22 @@ func _ready() -> void:
 		event_log.bbcode_enabled = true
 		event_log.scroll_following = true
 
+func _reset_event_tracking() -> void:
+	next_event_idx = 0
+	shots_h = 0
+	shots_a = 0
+	passes_h = 0
+	passes_a = 0
+	saves_h = 0
+	saves_a = 0
+	visible_major_lines.clear()
+
 func setup_events(events: Array) -> void:
 	all_events = events
+	_reset_event_tracking()
 	last_rendered_tick = -1
+	if stats_label:
+		stats_label.text = "Shots: 0 - 0  |  Saves: 0 - 0  |  Passes: 0 - 0"
 	if event_log:
 		event_log.text = ""
 
@@ -80,34 +103,48 @@ func update_hud(tick: int, hud_state: Dictionary) -> void:
 			_: # Set pieces
 				play_state_label.add_theme_color_override("font_color", Color(0.45, 0.85, 1.0, 1.0))
 
-	if tick == last_rendered_tick:
+	if tick == last_rendered_tick and last_rendered_tick >= 0:
 		return
+
+	var reset_occurred: bool = (last_rendered_tick < 0) or (tick < last_rendered_tick)
+	if tick < last_rendered_tick:
+		_reset_event_tracking()
 	last_rendered_tick = tick
 
-	var shots_h: int = 0
-	var shots_a: int = 0
-	var passes_h: int = 0
-	var passes_a: int = 0
-	var saves_h: int = 0
-	var saves_a: int = 0
-	var lines: PackedStringArray = []
+	var stats_dirty: bool = false
+	var log_dirty: bool = false
 
-	for evt in all_events:
+	while next_event_idx < all_events.size():
+		var evt: Dictionary = all_events[next_event_idx]
 		var evt_tick: int = int(evt.get("tick", 0))
 		if evt_tick > tick:
 			break
+		next_event_idx += 1
+
 		var etype: int = int(evt.get("type", -1))
 		var team_id: int = int(evt.get("team_id", -1))
 
 		if etype == 6: # Shot
-			if team_id == 0: shots_h += 1
-			elif team_id == 1: shots_a += 1
+			if team_id == 0:
+				shots_h += 1
+				stats_dirty = true
+			elif team_id == 1:
+				shots_a += 1
+				stats_dirty = true
 		elif etype == 2: # PassComplete
-			if team_id == 0: passes_h += 1
-			elif team_id == 1: passes_a += 1
+			if team_id == 0:
+				passes_h += 1
+				stats_dirty = true
+			elif team_id == 1:
+				passes_a += 1
+				stats_dirty = true
 		elif etype == 8: # Save
-			if team_id == 0: saves_h += 1
-			elif team_id == 1: saves_a += 1
+			if team_id == 0:
+				saves_h += 1
+				stats_dirty = true
+			elif team_id == 1:
+				saves_a += 1
+				stats_dirty = true
 
 		if MAJOR_EVENT_TYPES.has(etype):
 			var ts := _format_clock(evt_tick)
@@ -123,15 +160,18 @@ func update_hud(tick: int, hud_state: Dictionary) -> void:
 				color_hex = "#ebcb8b"
 			elif etype == 17: # TacticalChange
 				color_hex = "#d08770"
-			lines.append("[color=%s][%s] %s[/color]" % [color_hex, ts, msg])
+			visible_major_lines.append("[color=%s][%s] %s[/color]" % [color_hex, ts, msg])
+			log_dirty = true
 
-	if stats_label:
+	if (stats_dirty or reset_occurred) and stats_label:
 		stats_label.text = "Shots: %d - %d  |  Saves: %d - %d  |  Passes: %d - %d" % [
 			shots_h, shots_a, saves_h, saves_a, passes_h, passes_a
 		]
 
-	if event_log:
-		var max_lines: int = 45
-		if lines.size() > max_lines:
-			lines = lines.slice(lines.size() - max_lines, lines.size())
-		event_log.text = "\n".join(lines)
+	if (log_dirty or reset_occurred) and event_log:
+		if visible_major_lines.size() > MAX_LOG_LINES:
+			visible_major_lines = visible_major_lines.slice(
+				visible_major_lines.size() - MAX_LOG_LINES,
+				visible_major_lines.size()
+			)
+		event_log.text = "\n".join(visible_major_lines)
