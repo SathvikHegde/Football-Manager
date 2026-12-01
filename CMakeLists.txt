@@ -13,6 +13,8 @@ if(MSVC)
     string(REPLACE "/Zi" "/Z7" CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS_RELWITHDEBINFO}")
 endif()
 
+option(FM_BUILD_GDEXTENSION "Build Godot 4 GDExtension dynamic library" ON)
+
 enable_testing()
 
 # 1. Pure C++20 Core Simulation Static Library
@@ -25,6 +27,6 @@ add_subdirectory(cli_harness)
 add_subdirectory(tests)
 
 # 4. Godot 4 GDExtension Dynamic Library Bridge
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/gdextension/CMakeLists.txt")
+if(FM_BUILD_GDEXTENSION AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/gdextension/CMakeLists.txt")
     add_subdirectory(gdextension)
 endif()

@@ -1,0 +1,52 @@
+name: C++ Engine CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows Release (MSVC + Ninja)
+            os: windows-latest
+            preset: windows-release
+            cli_exe: build/release/cli_harness/fm_sim_cli.exe
+          - name: Ubuntu Release (GCC + Ninja)
+            os: ubuntu-latest
+            preset: linux-release
+            cli_exe: build/linux-release/cli_harness/fm_sim_cli
+          - name: Ubuntu Debug (GCC + Ninja)
+            os: ubuntu-latest
+            preset: linux-debug
+            cli_exe: build/linux-debug/cli_harness/fm_sim_cli
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC environment (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Ninja (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure CMake (Headless C++20)
+        run: cmake --preset ${{ matrix.preset }} -DFM_BUILD_GDEXTENSION=OFF
+
+      - name: Build targets
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Run CTest suite
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure
+
+      - name: Run fm_sim_cli smoke batch
+        shell: bash
+        run: ./${{ matrix.cli_exe }} --matches 16 --threads 4
+

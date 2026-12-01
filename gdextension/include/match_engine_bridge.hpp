@@ -59,7 +59,10 @@ public:
     [[nodiscard]] int get_total_ticks() const;
     [[nodiscard]] int get_checkpoint_count() const;
     [[nodiscard]] double get_last_sim_time_ms() const;
+    /// Returns the team's tactics from the active/end-of-simulation MatchState.
     [[nodiscard]] Dictionary get_team_tactics(int team_id) const;
+    /// Returns the team's recorded tactics at the given frame tick (0..total_ticks-1).
+    [[nodiscard]] Dictionary get_team_tactics_at_tick(int tick, int team_id) const;
 
     // Tactical Mutators & Snapshot Rollback API
     void apply_tactical_change(int team_id, int formation_id, float defensive_line, float pressing);

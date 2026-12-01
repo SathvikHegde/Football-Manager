@@ -14,7 +14,8 @@
             "binaryDir": "${sourceDir}/build/debug",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
-                "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded"
+                "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded",
+                "FM_BUILD_GDEXTENSION": "ON"
             },
             "environment": {
                 "_CL_": "/Z7"
@@ -28,10 +29,55 @@
             "binaryDir": "${sourceDir}/build/release",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
-                "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded"
+                "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded",
+                "FM_BUILD_GDEXTENSION": "ON"
             },
             "environment": {
                 "_CL_": "/Z7"
+            }
+        },
+        {
+            "name": "linux-debug",
+            "displayName": "Linux x64 Debug",
+            "description": "Standard Debug build on Linux using Ninja",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/linux-debug",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "FM_BUILD_GDEXTENSION": "ON"
+            }
+        },
+        {
+            "name": "linux-release",
+            "displayName": "Linux x64 Release",
+            "description": "Optimized Release build on Linux using Ninja",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/linux-release",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "FM_BUILD_GDEXTENSION": "ON"
+            }
+        },
+        {
+            "name": "macos-debug",
+            "displayName": "macOS Debug",
+            "description": "Standard Debug build on macOS using Ninja",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/macos-debug",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "FM_BUILD_GDEXTENSION": "ON"
+            }
+        },
+        {
+            "name": "macos-release",
+            "displayName": "macOS Release",
+            "description": "Optimized Release build on macOS using Ninja",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/macos-release",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "FM_BUILD_GDEXTENSION": "ON"
             }
         }
     ],
@@ -43,6 +89,22 @@
         {
             "name": "windows-release",
             "configurePreset": "windows-release"
+        },
+        {
+            "name": "linux-debug",
+            "configurePreset": "linux-debug"
+        },
+        {
+            "name": "linux-release",
+            "configurePreset": "linux-release"
+        },
+        {
+            "name": "macos-debug",
+            "configurePreset": "macos-debug"
+        },
+        {
+            "name": "macos-release",
+            "configurePreset": "macos-release"
         }
     ],
     "testPresets": [
@@ -56,6 +118,34 @@
         {
             "name": "windows-release",
             "configurePreset": "windows-release",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "linux-debug",
+            "configurePreset": "linux-debug",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "linux-release",
+            "configurePreset": "linux-release",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "macos-debug",
+            "configurePreset": "macos-debug",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "macos-release",
+            "configurePreset": "macos-release",
             "output": {
                 "outputOnFailure": true
             }

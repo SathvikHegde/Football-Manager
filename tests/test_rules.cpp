@@ -28,6 +28,7 @@ TEST_CASE("Player Attributes Normalization Range", "[rules]") {
 TEST_CASE("Match Rules - Goal Detection", "[rules]") {
     fm::MatchState state{};
     state.tick = 100;
+    state.play_state = fm::PlayState::OpenPlay;
     state.ball.position = fm::Vec3{52.6f, 1.0f, 1.5f}; // Inside away goal
     state.ball.last_touch_slot = 9; // Home striker
 

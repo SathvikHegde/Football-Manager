@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace godot {
@@ -108,15 +109,43 @@ std::string format_event_message(const fm::MatchEvent& evt) {
     }
 }
 
-fm::MatchEvent make_tactical_change_event(uint32_t tick, uint8_t team_id, const fm::TacticalConfig& cfg) {
-    fm::MatchEvent evt{};
-    evt.tick = tick;
-    evt.type = fm::EventType::TacticalChange;
-    evt.primary_slot = (team_id == 0) ? 0 : 11;
-    evt.secondary_slot = static_cast<int8_t>(cfg.formation);
-    evt.location = fm::Vec2{cfg.defensive_line, cfg.pressing_intensity};
-    evt.xg_value = cfg.tempo;
-    return evt;
+fm::TacticalConfig resolve_tactics_at_tick(const fm::CheckpointManager& checkpoint_mgr,
+                                          const fm::MatchState& fallback_state,
+                                          uint32_t tick,
+                                          uint8_t team_id,
+                                          bool inclusive) {
+    const fm::MatchState* cp = checkpoint_mgr.get_nearest_checkpoint(tick);
+    fm::TacticalConfig cfg = cp
+        ? ((team_id == 0) ? cp->home_tactics : cp->away_tactics)
+        : ((team_id == 0) ? fallback_state.home_tactics : fallback_state.away_tactics);
+    const uint32_t cp_tick = cp ? cp->tick : 0u;
+    for (const auto& entry : checkpoint_mgr.tactical_history()) {
+        if (entry.team_id != team_id || entry.tick < cp_tick) {
+            continue;
+        }
+        const bool in_range = inclusive ? (entry.tick <= tick) : (entry.tick < tick);
+        if (in_range) {
+            cfg = entry.tactics;
+        }
+    }
+    return cfg;
+}
+
+Dictionary make_tactics_dict(int team_id,
+                             fm::FormationId formation,
+                             float defensive_line,
+                             float pressing_intensity,
+                             float passing_directness,
+                             float tempo) {
+    Dictionary d;
+    d["team_id"] = (team_id == 0) ? 0 : 1;
+    d["formation_id"] = static_cast<int>(formation);
+    d["formation_name"] = String(fm::formation_name(formation).data());
+    d["defensive_line"] = defensive_line;
+    d["pressing_intensity"] = pressing_intensity;
+    d["passing_directness"] = passing_directness;
+    d["tempo"] = tempo;
+    return d;
 }
 
 } // namespace
@@ -136,6 +165,7 @@ void MatchEngineBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_checkpoint_count"), &MatchEngineBridge::get_checkpoint_count);
     ClassDB::bind_method(D_METHOD("get_last_sim_time_ms"), &MatchEngineBridge::get_last_sim_time_ms);
     ClassDB::bind_method(D_METHOD("get_team_tactics", "team_id"), &MatchEngineBridge::get_team_tactics);
+    ClassDB::bind_method(D_METHOD("get_team_tactics_at_tick", "tick", "team_id"), &MatchEngineBridge::get_team_tactics_at_tick);
     ClassDB::bind_method(D_METHOD("apply_tactical_change", "team_id", "formation_id", "defensive_line", "pressing"), &MatchEngineBridge::apply_tactical_change);
     ClassDB::bind_method(D_METHOD("apply_tactical_change_full", "team_id", "formation_id", "defensive_line", "pressing", "passing_directness", "tempo"), &MatchEngineBridge::apply_tactical_change_full);
     ClassDB::bind_method(D_METHOD("rollback_and_resimulate", "target_tick"), &MatchEngineBridge::rollback_and_resimulate);
@@ -188,10 +218,10 @@ PackedFloat32Array MatchEngineBridge::get_frame_data(int tick) const {
     PackedFloat32Array arr;
     arr.resize(static_cast<int64_t>(fm::FLOATS_PER_FRAME));
     if (tick >= 0 && static_cast<std::size_t>(tick) < recording_.frame_count()) {
-        auto span = recording_.get_frame_span(static_cast<std::size_t>(tick));
-        for (std::size_t i = 0; i < fm::FLOATS_PER_FRAME; ++i) {
-            arr.set(static_cast<int64_t>(i), span[i]);
-        }
+        const auto span = recording_.get_frame_span(static_cast<std::size_t>(tick));
+        std::memcpy(arr.ptrw(), span.data(), fm::FLOATS_PER_FRAME * sizeof(float));
+    } else {
+        std::memset(arr.ptrw(), 0, fm::FLOATS_PER_FRAME * sizeof(float));
     }
     return arr;
 }
@@ -323,15 +353,25 @@ double MatchEngineBridge::get_last_sim_time_ms() const {
 
 Dictionary MatchEngineBridge::get_team_tactics(int team_id) const {
     const auto& t = (team_id == 0) ? current_state_.home_tactics : current_state_.away_tactics;
-    Dictionary d;
-    d["team_id"] = (team_id == 0) ? 0 : 1;
-    d["formation_id"] = static_cast<int>(t.formation);
-    d["formation_name"] = String(fm::formation_name(t.formation).data());
-    d["defensive_line"] = t.defensive_line;
-    d["pressing_intensity"] = t.pressing_intensity;
-    d["passing_directness"] = t.passing_directness;
-    d["tempo"] = t.tempo;
-    return d;
+    return make_tactics_dict(team_id, t.formation, t.defensive_line,
+                             t.pressing_intensity, t.passing_directness, t.tempo);
+}
+
+Dictionary MatchEngineBridge::get_team_tactics_at_tick(int tick, int team_id) const {
+    if (tick < 0 || static_cast<std::size_t>(tick) >= recording_.frame_count()) {
+        return get_team_tactics(team_id);
+    }
+
+    const uint8_t safe_team = (team_id == 0) ? 0 : 1;
+    const auto& meta = recording_.get_frame_meta(static_cast<std::size_t>(tick));
+    const fm::FormationId formation = (safe_team == 0) ? meta.home_formation : meta.away_formation;
+    const float def_line = static_cast<float>(safe_team == 0 ? meta.home_def_line_pct : meta.away_def_line_pct) / 100.0f;
+    const float pressing = static_cast<float>(safe_team == 0 ? meta.home_press_pct : meta.away_press_pct) / 100.0f;
+    const fm::TacticalConfig resolved = resolve_tactics_at_tick(
+        checkpoint_mgr_, current_state_, static_cast<uint32_t>(tick), safe_team, true);
+
+    return make_tactics_dict(safe_team, formation, def_line, pressing,
+                             resolved.passing_directness, resolved.tempo);
 }
 
 void MatchEngineBridge::apply_tactical_change(int team_id, int formation_id, float defensive_line, float pressing) {
@@ -403,21 +443,9 @@ void MatchEngineBridge::rollback_and_resimulate(int target_tick) {
     pending_home_edit_ = PendingTacticalEdit{};
     pending_away_edit_ = PendingTacticalEdit{};
 
-    const auto t0 = std::chrono::steady_clock::now();
-
-    if (home_edit.active) {
-        checkpoint_mgr_.remove_tactical_change_at(clamped_tick, 0);
-    }
-    if (away_edit.active) {
-        checkpoint_mgr_.remove_tactical_change_at(clamped_tick, 1);
-    }
-
-    if (!simulator_.rollback_to_tick(current_state_, recording_, checkpoint_mgr_, clamped_tick)) {
-        return;
-    }
-
-    auto build_tactics_for = [this](uint8_t team_id, const PendingTacticalEdit& edit) {
-        fm::TacticalConfig next = (team_id == 0) ? current_state_.home_tactics : current_state_.away_tactics;
+    auto build_tactics_for = [this, clamped_tick](uint8_t team_id, const PendingTacticalEdit& edit) {
+        fm::TacticalConfig next = resolve_tactics_at_tick(
+            checkpoint_mgr_, current_state_, clamped_tick, team_id, false);
         if (edit.formation != next.formation) {
             next.formation = edit.formation;
             next.base_anchors_norm = fm::get_default_tactics(edit.formation).base_anchors_norm;
@@ -445,36 +473,12 @@ void MatchEngineBridge::rollback_and_resimulate(int target_tick) {
         away_ptr = &away_cfg;
     }
 
-    // Re-apply pre-existing tactical history at clamped_tick for untouched teams & apply pending edits
-    std::vector<fm::MatchEvent> tactical_events;
-    for (const auto& entry : checkpoint_mgr_.tactical_history()) {
-        if (entry.tick == current_state_.tick) {
-            if (fm::apply_tactical_change(current_state_, entry.team_id, entry.tactics)) {
-                tactical_events.push_back(
-                    make_tactical_change_event(current_state_.tick, entry.team_id, entry.tactics));
-            }
-        }
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!simulator_.rollback_and_resimulate(
+            current_state_, recording_, checkpoint_mgr_, clamped_tick,
+            home_ptr, away_ptr, fm::Pitch::TICKS_FULL_TIME)) {
+        return;
     }
-
-    auto apply_pending = [&](uint8_t team_id, const fm::TacticalConfig* cfg) {
-        if (!cfg) return;
-        if (fm::apply_tactical_change(current_state_, team_id, *cfg)) {
-            const auto& applied = (team_id == 0) ? current_state_.home_tactics : current_state_.away_tactics;
-            checkpoint_mgr_.record_tactical_change(current_state_.tick, team_id, applied);
-            tactical_events.push_back(
-                make_tactical_change_event(current_state_.tick, team_id, applied));
-        }
-    };
-
-    apply_pending(0, home_ptr);
-    apply_pending(1, away_ptr);
-
-    if (!tactical_events.empty()) {
-        recording_.add_events(tactical_events);
-    }
-
-    simulator_.resume_simulation(current_state_, recording_, checkpoint_mgr_, fm::Pitch::TICKS_FULL_TIME);
-
     const auto t1 = std::chrono::steady_clock::now();
     last_sim_time_ms_ = std::chrono::duration<double, std::milli>(t1 - t0).count();
 }

@@ -1,111 +1,10 @@
 #include "test_framework.hpp"
+#include "batch_runner.hpp"
 #include "fm/engine/match_simulator.hpp"
 #include "fm/engine/match_stats.hpp"
 #include "fm/engine/pitch.hpp"
 #include "fm/model/team.hpp"
 #include "fm/recording/match_recording.hpp"
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <thread>
-#include <vector>
-
-namespace {
-
-uint64_t splitmix_seed(uint64_t base_seed, uint32_t idx) noexcept {
-    uint64_t z = base_seed + (static_cast<uint64_t>(idx) + 1ULL) * 0x9e3779b97f4a7c15ULL;
-    z = (z ^ (z >> 30u)) * 0xbf58476d1ce4e5b9ULL;
-    z = (z ^ (z >> 27u)) * 0x94d049bb133111ebULL;
-    z = z ^ (z >> 31u);
-    return (z == 0ULL) ? 0x853c49e6748fea9bULL : z;
-}
-
-struct BatchSummary {
-    uint32_t matches{0};
-    double wall_ms{0.0};
-    uint32_t home_wins{0};
-    uint32_t draws{0};
-    uint32_t away_wins{0};
-    double goals_per_match{0.0};
-    double shots_per_match{0.0};
-    double sot_pct{0.0};
-    double pass_pct{0.0};
-    double home_poss_pct{50.0};
-    double home_win_pct{0.0};
-};
-
-std::vector<fm::MatchStats> run_parallel_matches(uint32_t count,
-                                                 uint32_t thread_count,
-                                                 uint8_t home_rating,
-                                                 uint8_t away_rating,
-                                                 uint64_t base_seed) {
-    std::vector<fm::MatchStats> results(count);
-    std::atomic<uint32_t> next_idx{0u};
-    const uint32_t workers_n = std::clamp<uint32_t>(thread_count, 1u, count);
-
-    auto worker = [&]() {
-        fm::MatchSimulator sim;
-        fm::MatchState state{};
-        while (true) {
-            const uint32_t idx = next_idx.fetch_add(1u, std::memory_order_relaxed);
-            if (idx >= count) break;
-            const uint64_t seed = splitmix_seed(base_seed, idx);
-            sim.initialize_match(state, seed, fm::FormationId::F_442, fm::FormationId::F_442, home_rating, away_rating);
-            results[idx].reset(state, seed, home_rating, away_rating);
-            sim.simulate_headless(state, results[idx], fm::Pitch::TICKS_FULL_TIME);
-        }
-    };
-
-    std::vector<std::thread> workers;
-    workers.reserve(workers_n);
-    for (uint32_t t = 0; t < workers_n; ++t) {
-        workers.emplace_back(worker);
-    }
-    for (auto& th : workers) {
-        th.join();
-    }
-    return results;
-}
-
-BatchSummary summarize_batch(const std::vector<fm::MatchStats>& matches, double wall_ms) {
-    BatchSummary s{};
-    s.matches = static_cast<uint32_t>(matches.size());
-    s.wall_ms = wall_ms;
-
-    uint64_t goals = 0;
-    uint64_t shots = 0;
-    uint64_t sot = 0;
-    uint64_t pass_att = 0;
-    uint64_t pass_cmp = 0;
-    uint64_t home_poss = 0;
-    uint64_t away_poss = 0;
-
-    for (const auto& m : matches) {
-        if (m.home.goals > m.away.goals) s.home_wins++;
-        else if (m.away.goals > m.home.goals) s.away_wins++;
-        else s.draws++;
-
-        goals += m.total_goals();
-        shots += m.total_shots();
-        sot += m.total_shots_on_target();
-        pass_att += m.total_passes_attempted();
-        pass_cmp += m.total_passes_completed();
-        home_poss += m.home.possession_ticks;
-        away_poss += m.away.possession_ticks;
-    }
-
-    const double n = static_cast<double>(matches.size());
-    s.goals_per_match = static_cast<double>(goals) / n;
-    s.shots_per_match = static_cast<double>(shots) / n;
-    s.sot_pct = (shots > 0) ? (100.0 * static_cast<double>(sot) / static_cast<double>(shots)) : 0.0;
-    s.pass_pct = (pass_att > 0) ? (100.0 * static_cast<double>(pass_cmp) / static_cast<double>(pass_att)) : 0.0;
-    const uint64_t total_poss = home_poss + away_poss;
-    s.home_poss_pct = (total_poss > 0) ? (100.0 * static_cast<double>(home_poss) / static_cast<double>(total_poss)) : 50.0;
-    s.home_win_pct = 100.0 * static_cast<double>(s.home_wins) / n;
-    return s;
-}
-
-} // namespace
 
 TEST_CASE("Team Rating Profiles Preserve Role Specialization and Skill Monotonicity", "[calibration]") {
     const auto gk12 = fm::make_role_attributes(fm::RoleId::Goalkeeper, 12);
@@ -168,8 +67,18 @@ TEST_CASE("Headless Simulation Matches Recorded Simulation Bit-Identically", "[c
 }
 
 TEST_CASE("Multi-Threaded Headless Batch Is Thread-Count Independent and Deterministic", "[calibration]") {
-    const auto single_thread = run_parallel_matches(8, 1, 12, 12, 77777ULL);
-    const auto eight_threads = run_parallel_matches(8, 8, 12, 12, 77777ULL);
+    fm::cli::BatchConfig cfg_single{};
+    cfg_single.matches = 8;
+    cfg_single.threads = 1;
+    cfg_single.home_rating = 12;
+    cfg_single.away_rating = 12;
+    cfg_single.base_seed = 77777ULL;
+
+    fm::cli::BatchConfig cfg_eight = cfg_single;
+    cfg_eight.threads = 8;
+
+    const auto single_thread = fm::cli::run_headless_batch(cfg_single).match_stats;
+    const auto eight_threads = fm::cli::run_headless_batch(cfg_eight).match_stats;
 
     REQUIRE(single_thread.size() == 8);
     REQUIRE(eight_threads.size() == 8);
@@ -191,58 +100,70 @@ TEST_CASE("Multi-Threaded Headless Batch Is Thread-Count Independent and Determi
 
 #ifdef NDEBUG
 TEST_CASE("Stage 4 DoD - 200-Match Equal & +4 Lead Statistical Calibration (<30s on 8 Threads)", "[calibration]") {
-    const auto t0 = std::chrono::steady_clock::now();
-    const auto equal_matches = run_parallel_matches(200, 8, 12, 12, 0xDEADBEEFULL);
-    const auto t1 = std::chrono::steady_clock::now();
-    const double equal_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-    const auto eq = summarize_batch(equal_matches, equal_ms);
+    fm::cli::BatchConfig eq_cfg{};
+    eq_cfg.matches = 200;
+    eq_cfg.threads = 8;
+    eq_cfg.home_rating = 12;
+    eq_cfg.away_rating = 12;
+    eq_cfg.base_seed = 0xDEADBEEFULL;
 
-    REQUIRE(eq.wall_ms < 30000.0);
+    const auto eq_res = fm::cli::run_headless_batch(eq_cfg);
+    const auto& eq = eq_res.aggregate;
+
+    REQUIRE(eq.wall_time_ms < 30000.0);
+    REQUIRE(fm::cli::check_calibration_targets(eq_cfg, eq));
     REQUIRE(eq.goals_per_match >= 2.4);
     REQUIRE(eq.goals_per_match <= 3.0);
     REQUIRE(eq.shots_per_match >= 20.0);
     REQUIRE(eq.shots_per_match <= 28.0);
-    REQUIRE(eq.sot_pct >= 30.0);
-    REQUIRE(eq.sot_pct <= 42.0);
-    REQUIRE(eq.pass_pct >= 78.0);
-    REQUIRE(eq.pass_pct <= 86.0);
-    REQUIRE(eq.home_poss_pct >= 48.0);
-    REQUIRE(eq.home_poss_pct <= 52.0);
+    REQUIRE(eq.shots_on_target_pct >= 30.0);
+    REQUIRE(eq.shots_on_target_pct <= 42.0);
+    REQUIRE(eq.pass_completion_pct >= 78.0);
+    REQUIRE(eq.pass_completion_pct <= 86.0);
+    REQUIRE(eq.home_possession_pct >= 48.0);
+    REQUIRE(eq.home_possession_pct <= 52.0);
 
-    const auto t2 = std::chrono::steady_clock::now();
-    const auto lead_matches = run_parallel_matches(200, 8, 16, 12, 0xDEADBEEFULL);
-    const auto t3 = std::chrono::steady_clock::now();
-    const double lead_ms = std::chrono::duration<double, std::milli>(t3 - t2).count();
-    const auto lead = summarize_batch(lead_matches, lead_ms);
+    fm::cli::BatchConfig lead_cfg = eq_cfg;
+    lead_cfg.home_rating = 16;
 
-    REQUIRE(lead.wall_ms < 30000.0);
+    const auto lead_res = fm::cli::run_headless_batch(lead_cfg);
+    const auto& lead = lead_res.aggregate;
+
+    REQUIRE(lead.wall_time_ms < 30000.0);
+    REQUIRE(fm::cli::check_calibration_targets(lead_cfg, lead));
     REQUIRE(lead.goals_per_match >= 3.2);
     REQUIRE(lead.goals_per_match <= 4.1);
     REQUIRE(lead.home_win_pct > 65.0);
     REQUIRE(lead.shots_per_match >= 24.0);
     REQUIRE(lead.shots_per_match <= 32.0);
-    REQUIRE(lead.sot_pct >= 35.0);
-    REQUIRE(lead.sot_pct <= 48.0);
-    REQUIRE(lead.pass_pct >= 82.0);
-    REQUIRE(lead.pass_pct <= 89.0);
-    REQUIRE(lead.home_poss_pct >= 58.0);
-    REQUIRE(lead.home_poss_pct <= 66.0);
+    REQUIRE(lead.shots_on_target_pct >= 35.0);
+    REQUIRE(lead.shots_on_target_pct <= 48.0);
+    REQUIRE(lead.pass_completion_pct >= 82.0);
+    REQUIRE(lead.pass_completion_pct <= 89.0);
+    REQUIRE(lead.home_possession_pct >= 58.0);
+    REQUIRE(lead.home_possession_pct <= 66.0);
 }
 #else
 TEST_CASE("Stage 4 Debug Smoke - Multi-Threaded Calibration Sanity Check", "[calibration]") {
-    const auto eq_matches = run_parallel_matches(16, 8, 12, 12, 0xDEADBEEFULL);
-    const auto eq = summarize_batch(eq_matches, 0.0);
+    fm::cli::BatchConfig eq_cfg{};
+    eq_cfg.matches = 16;
+    eq_cfg.threads = 8;
+    eq_cfg.home_rating = 12;
+    eq_cfg.away_rating = 12;
+    eq_cfg.base_seed = 0xDEADBEEFULL;
+
+    const auto eq = fm::cli::run_headless_batch(eq_cfg).aggregate;
     REQUIRE(eq.goals_per_match >= 1.5);
     REQUIRE(eq.goals_per_match <= 4.2);
     REQUIRE(eq.shots_per_match >= 15.0);
     REQUIRE(eq.shots_per_match <= 32.0);
-    REQUIRE(eq.pass_pct >= 75.0);
-    REQUIRE(eq.pass_pct <= 89.0);
+    REQUIRE(eq.pass_completion_pct >= 75.0);
+    REQUIRE(eq.pass_completion_pct <= 89.0);
 
-    const auto lead_matches = run_parallel_matches(16, 8, 16, 12, 0xDEADBEEFULL);
-    const auto lead = summarize_batch(lead_matches, 0.0);
+    fm::cli::BatchConfig lead_cfg = eq_cfg;
+    lead_cfg.home_rating = 16;
+    const auto lead = fm::cli::run_headless_batch(lead_cfg).aggregate;
     REQUIRE(lead.home_win_pct >= 62.5);
-    REQUIRE(lead.home_poss_pct >= 55.0);
+    REQUIRE(lead.home_possession_pct >= 55.0);
 }
 #endif
-

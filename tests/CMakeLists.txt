@@ -14,6 +14,7 @@ target_include_directories(fm_tests PRIVATE
 
 target_link_libraries(fm_tests PRIVATE
     fm_core
+    fm_batch
 )
 
 set_target_properties(fm_tests PROPERTIES

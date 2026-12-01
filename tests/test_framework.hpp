@@ -110,5 +110,4 @@ struct AutoRegister {
 
 #define REQUIRE_FALSE(expr) REQUIRE(!(expr))
 #define CHECK_FALSE(expr) CHECK(!(expr))
-#define SECTION(name)
 
