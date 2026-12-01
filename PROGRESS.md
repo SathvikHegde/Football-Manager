@@ -78,3 +78,4 @@ cmd.exe /c "call `"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxi
 ### Deviations from SPEC.md
 1. **Testing Harness:** Catch2-compatible C++20 runner (`tests/test_framework.hpp`) for 100% offline builds.
 2. **MSVC Debug Format:** Used `/Z7` embedded debug info across Debug & Release presets to avoid background `mspdbsrv.exe` server locks.
+3. **GDExtension Build System:** Removed `gdextension/SConstruct` (per Phase R2.2); CMake (`CMakeLists.txt` / `CMakePresets.json`) is the sole supported build system.
