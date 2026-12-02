@@ -270,6 +270,25 @@ This document specifies **Phases R1 through R4**: a structured remediation pass 
      * Replace the `0.62 rad` (`35.5°`) shot dispersion and `7.6 m/s` vertical scatter with physically plausible shooting mechanics (`sigma_theta_base ∈ [0.16, 0.26] rad`, `sigma_vz_base ∈ [1.6, 3.2] m/s`, realistic pressure/angle/stamina penalties).
      * Restore tackle success formula closer to `SPEC.md` (`0.50 + 0.45 * norm(tackling) - 0.40 * norm(dribbling)` clamped to `[0.10, 0.90]`) so attribute edges matter without turning `+4` leads into deterministic 94% steals.
 
+### R3.5 True Cross-OS Floating-Point Determinism (Windows == Linux == macOS)
+* **Files:** `core/include/fm/math/det_math.hpp` (new), `core/include/fm/math/rng.hpp`, `core/src/ai/execution.cpp`, `core/src/ai/goalkeeper_ai.cpp`, `core/src/ai/utility_ai.cpp`, `core/src/engine/match_simulator.cpp`, `core/src/engine/player_kinematics.cpp`, `core/src/engine/rules.cpp`, `core/CMakeLists.txt`, `tests/test_determinism.cpp`
+* **Defect:** Standard library transcendentals (`std::sin`, `std::cos`, `std::atan2`, `std::log`, `std::hypot`) are not guaranteed bit-identical across MSVC UCRT, glibc `libm`, and macOS `libSystem`. A 1-ULP difference causes chaotic Utility AI branch divergence across operating systems.
+* **Required Fixes:**
+  1. **Create `core/include/fm/math/det_math.hpp`:** Implement pure-IEEE-754 `float` approximations using **only** `+`, `-`, `*`, `/`, `std::sqrt`, and `std::bit_cast<uint32_t>` (strict left-to-right Horner evaluation, zero `<cmath>` transcendentals):
+     * `fm::math::sin(float x)` and `fm::math::cos(float x)`: range-reduce `x` to `[-PI/2, PI/2]` via integer quadrant index, evaluate a 7th/8th-degree minimax polynomial (`max error < 1e-6`).
+     * `fm::math::atan2(float y, float x)`: octant reduction onto `[0, 1]` + minimax polynomial for `atan(t)` (`max error < 1e-6`), handling `x == 0, y == 0` returning `0.0f`.
+     * `fm::math::log(float x)`: extract IEEE-754 exponent/mantissa via `std::bit_cast<uint32_t>(x)` normalizing mantissa `m ∈ [sqrt(0.5), sqrt(2)]`, evaluate odd-power series in `u = (m - 1) / (m + 1)` (`max error < 1e-6`).
+  2. **Replace all `<cmath>` transcendentals in `core/`:**
+     * Replace `std::sin`, `std::cos`, `std::atan2`, `std::log` across `core/` with `fm::math::*`.
+     * Replace `std::hypot(dy, dz)` in `goalkeeper_ai.cpp` with `std::sqrt(dy * dy + dz * dz)`.
+     * Verify zero remaining calls to `std::sin`, `std::cos`, `std::tan`, `std::atan`, `std::atan2`, `std::log`, `std::exp`, `std::pow`, or `std::hypot` anywhere in `core/`.
+  3. **Strict Compiler Flags (`core/CMakeLists.txt`):**
+     * MSVC: `/fp:precise`
+     * GCC/Clang: `-ffp-contract=off -fno-fast-math`
+  4. **Cross-OS Determinism Test (`tests/test_determinism.cpp`):**
+     * Add unit tests verifying `fm::math::{sin, cos, atan2, log}` match `std::*` within `1e-5f` across their full domain.
+     * Compute a deterministic 64-bit FNV-1a hash over the raw bytes of all `MatchRecording` frames for a `2,400`-tick match (seed `0xDEADBEEF`) and print/assert it so GitHub Actions CI (`windows-latest` + `ubuntu-latest`) proves **bit-identical output across Windows and Linux**.
+
 ### Phase R3 Definition of Done (DoD)
 * `core/src/engine/match_simulator.cpp` has zero `(void)AI::classify_phase(...)` discards.
 * New unit tests pass in `tests/`:
