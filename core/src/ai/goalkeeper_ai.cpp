@@ -30,8 +30,8 @@ float compute_save_margin(const MatchState& state, uint8_t gk_slot, const Vec3& 
     const float d_shot = std::max((arrival_pos - origin).length(), 1.0f);
     const float t_flight = d_shot / shot_speed;
     const float t_react = 0.25f - 0.12f * gk.attrs.norm(gk.attrs.positioning);
-    const float standing_arm_span = 1.05f + 0.20f * gk.attrs.norm(gk.attrs.positioning);
-    const float dive_speed = 4.5f + 3.5f * gk.attrs.norm(gk.attrs.acceleration);
+    const float standing_arm_span = 0.952f + 0.13f * gk.attrs.norm(gk.attrs.positioning);
+    const float dive_speed = 4.5f + 1.85f * gk.attrs.norm(gk.attrs.acceleration);
     const float reach = standing_arm_span + std::max(0.0f, t_flight - t_react) * dive_speed;
 
     return reach - d_dive;
@@ -53,6 +53,23 @@ void update_goalkeeper_position(MatchState& state, uint8_t gk_slot) {
     }
 
     const Vec2 ball_2d{state.ball.position.x, state.ball.position.y};
+
+    // Intercept intentional backpasses cleanly so they don't roll into own goal
+    if (!state.shot_active && state.ball.owner_slot == -1 &&
+        state.pass_target_slot == static_cast<int8_t>(gk_slot)) {
+        const Vec2 ball_vel_2d{state.ball.velocity.x, state.ball.velocity.y};
+        Vec2 recv_pt = ball_2d + ball_vel_2d * 0.20f;
+        if (ball_vel_2d.length_sq() > 0.5f) {
+            const Vec2 b_dir = ball_vel_2d.normalized();
+            const float proj = std::clamp((gk.position - ball_2d).dot(b_dir), 0.0f, 30.0f);
+            recv_pt = ball_2d + b_dir * proj;
+        }
+        recv_pt.x = std::clamp(recv_pt.x, -Pitch::HALF_LENGTH + 0.6f, Pitch::HALF_LENGTH - 0.6f);
+        recv_pt.y = std::clamp(recv_pt.y, -Pitch::HALF_WIDTH + 1.0f, Pitch::HALF_WIDTH - 1.0f);
+        gk.move_target = recv_pt;
+        gk.current_action = ActionType::Intercept;
+        return;
+    }
 
     // React to an incoming shot headed toward own goal after reaction delay
     if (state.shot_active && state.shot_shooter_slot >= 0) {
@@ -113,7 +130,7 @@ void update_goalkeeper_position(MatchState& state, uint8_t gk_slot) {
 
     const float dist_ball_to_goal = (ball_2d - Vec2{own_goal_x, 0.0f}).length();
     const float t = std::clamp((dist_ball_to_goal - 16.5f) / (52.5f - 16.5f), 0.0f, 1.0f);
-    const float depth = 1.2f + t * (6.0f - 1.2f);
+    const float depth = 1.4f + t * (5.8f - 1.4f);
 
     Vec2 target = bisect_origin + dir_to_ball * depth;
     target.x = (own_goal_x < 0.0f)

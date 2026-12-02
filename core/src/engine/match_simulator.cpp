@@ -65,7 +65,7 @@ void step_player_with_bounds(PlayerAgent& player, const Vec2& target_pos, float 
 
     // Dribbling speed modulation for ball carrier
     if (is_ball_carrier) {
-        const float carry_factor = 0.80f + 0.14f * player.attrs.norm(player.attrs.dribbling);
+        const float carry_factor = 0.68f + 0.18f * player.attrs.norm(player.attrs.dribbling);
         const float max_carry_speed = PlayerKinematics::calculate_max_speed(player.attrs, player.stamina_pct) * carry_factor;
         const float speed = player.velocity.length();
         if (speed > max_carry_speed && speed > 0.01f) {
@@ -422,7 +422,7 @@ void MatchSimulator::step_tick(MatchState& state) {
         const bool possession_interrupt = (state.possession_change_tick == state.tick);
         const bool loose_near_interrupt = (state.ball.owner_slot == -1) &&
             (((p.position - ball_2d).length_sq() < 100.0f && p.current_action != ActionType::Intercept) ||
-             (state.pass_target_slot == static_cast<int8_t>(i) && p.current_action != ActionType::Intercept));
+             (state.pass_target_slot == static_cast<int8_t>(i)));
         const bool cadence_tick = ((state.tick + i) % 4 == 0);
 
         if (cadence_tick || owner_needs_decision || possession_interrupt || loose_near_interrupt) {
@@ -524,7 +524,7 @@ void MatchSimulator::step_tick(MatchState& state) {
         }
     }
 
-    // Contested Tackling (defender within 1.2m of ball carrier)
+    // Contested Tackling (defender within 1.05m of ball carrier)
     if (state.ball.owner_slot >= 0 && state.ball.owner_slot < 22) {
         auto& carrier = state.players[static_cast<std::size_t>(state.ball.owner_slot)];
         const int8_t opp_start = (carrier.team_id == 0) ? 11 : 0;
@@ -532,32 +532,40 @@ void MatchSimulator::step_tick(MatchState& state) {
         for (int8_t o = opp_start; o < opp_start + 11; ++o) {
             auto& def = state.players[static_cast<std::size_t>(o)];
             if (def.action_cooldown_ticks > 0) continue;
-            if ((def.position - carrier.position).length() < 1.2f) {
+            if ((def.position - carrier.position).length() < 1.05f) {
                 const float shield_mod = (carrier.current_action == ActionType::Shield) ? -0.18f : 0.0f;
                 const float p_success = std::clamp(
-                    0.50f + 0.45f * def.attrs.norm(def.attrs.tackling)
-                          - 0.40f * carrier.attrs.norm(carrier.attrs.dribbling)
+                    0.42f + 0.55f * def.attrs.norm(def.attrs.tackling)
+                          - 0.55f * carrier.attrs.norm(carrier.attrs.dribbling)
                           + shield_mod,
                     0.10f, 0.90f);
 
                 if (state.rng.next_float() < p_success) {
-                    Vec2 deflect_dir = Vec2{fm::math::cos(def.facing_rad), fm::math::sin(def.facing_rad)};
-                    if (deflect_dir.length_sq() < 0.01f) {
-                        deflect_dir = Vec2{Pitch::attack_direction(def.team_id, state.half), 0.0f};
+                    const bool clean_steal = (state.rng.next_float() < (0.24f + 0.54f * def.attrs.norm(def.attrs.tackling)));
+                    if (clean_steal) {
+                        state.ball.owner_slot = o;
+                        state.ball.velocity = Vec3{def.velocity.x, def.velocity.y, 0.0f};
+                        state.last_possessing_team = static_cast<int8_t>(def.team_id);
+                    } else {
+                        Vec2 deflect_dir = Vec2{fm::math::cos(def.facing_rad), fm::math::sin(def.facing_rad)};
+                        if (deflect_dir.length_sq() < 0.01f) {
+                            deflect_dir = Vec2{Pitch::attack_direction(def.team_id, state.half), 0.0f};
+                        }
+                        const float impulse = 2.5f + 2.5f * state.rng.next_float();
+                        state.ball.owner_slot = -1;
+                        state.ball.velocity = Vec3{deflect_dir.x * impulse, deflect_dir.y * impulse, 0.5f};
+                        state.ball.claim_lock_ticks = 3;
                     }
-                    const float impulse = 4.0f + 3.0f * state.rng.next_float();
-                    state.ball.owner_slot = -1;
-                    state.ball.velocity = Vec3{deflect_dir.x * impulse, deflect_dir.y * impulse, 0.7f};
                     state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
                     state.ball.prev_position = state.ball.position;
-                    state.ball.claim_lock_ticks = 3;
                     state.ball.last_touch_slot = o;
                     state.ball.last_touch_team = static_cast<int8_t>(def.team_id);
                     state.shot_active = false;
                     state.open_play_pass_active = false;
+                    state.pass_target_slot = -1;
                     state.possession_change_tick = state.tick;
 
-                    carrier.action_cooldown_ticks = 10; // 0.5s stun
+                    carrier.action_cooldown_ticks = 9; // 0.45s stun
                     carrier.current_action = ActionType::Idle;
 
                     MatchEvent tackle_evt{};
@@ -568,7 +576,7 @@ void MatchSimulator::step_tick(MatchState& state) {
                     tackle_evt.location = carrier.position;
                     recent_events_.push_back(tackle_evt);
                 } else {
-                    def.action_cooldown_ticks = 14; // 0.7s recover
+                    def.action_cooldown_ticks = 11; // 0.55s recover
                     def.current_action = ActionType::Idle;
                 }
                 break; // One tackle contest resolved per tick
@@ -606,14 +614,14 @@ void MatchSimulator::step_tick(MatchState& state) {
                                                state.ball.last_touch_team == static_cast<int8_t>(p.team_id));
 
             float control_radius = is_intended_receiver
-                ? (0.90f + 0.25f * p.attrs.norm(p.attrs.dribbling))
-                : (0.85f + 0.20f * p.attrs.norm(p.attrs.dribbling));
+                ? (0.94f + 0.10f * p.attrs.norm(p.attrs.dribbling))
+                : (0.84f + 0.10f * p.attrs.norm(p.attrs.dribbling));
             if (gk_in_box) {
                 control_radius = 1.25f;
             } else if (is_intercept_attempt) {
                 if (seg.z_at_closest > 1.40f) continue;
-                const float base_r = 0.60f + 0.35f * p.attrs.norm(p.attrs.tackling);
-                const float speed_scale = 1.0f - std::clamp((ball_speed - 18.0f) / 40.0f, 0.0f, 0.25f);
+                const float base_r = 0.66f + 0.28f * p.attrs.norm(p.attrs.tackling);
+                const float speed_scale = 1.0f - std::clamp((ball_speed - 18.0f) / 240.0f, 0.0f, 0.01f);
                 control_radius = base_r * speed_scale;
             }
 
