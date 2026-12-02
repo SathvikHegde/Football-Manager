@@ -1,11 +1,15 @@
 #include "test_framework.hpp"
+#include "fm/math/det_math.hpp"
 #include "fm/math/rng.hpp"
 #include "fm/model/match_state.hpp"
 #include "fm/engine/match_simulator.hpp"
 #include "fm/engine/pitch.hpp"
 #include "fm/recording/checkpoint_manager.hpp"
 #include "fm/recording/match_recording.hpp"
+#include <cmath>
 #include <cstring>
+#include <iomanip>
+#include <iostream>
 
 TEST_CASE("PRNG Determinism - Identical Seeds Produce Identical Sequences", "[determinism]") {
     const uint64_t seed = 0xDEADBEEFULL;
@@ -118,4 +122,62 @@ TEST_CASE("Distinct Seeds Produce Divergent Match Simulations", "[determinism]")
         }
     }
     REQUIRE(diff_frames > 1000);
+}
+
+TEST_CASE("Phase R3 - Deterministic Math Accuracy Across Full Domain", "[determinism]") {
+    // sin / cos across [-100, 100] and extended range
+    for (int i = -2000; i <= 2000; ++i) {
+        const float x = static_cast<float>(i) * 0.05f;
+        REQUIRE(std::abs(fm::math::sin(x) - std::sin(x)) < 1e-5f);
+        REQUIRE(std::abs(fm::math::cos(x) - std::cos(x)) < 1e-5f);
+    }
+    for (float x : {-6500.0f, -1234.5f, 1234.5f, 6500.0f, 12345.67f}) {
+        REQUIRE(std::abs(fm::math::sin(x) - std::sin(x)) < 1e-5f);
+        REQUIRE(std::abs(fm::math::cos(x) - std::cos(x)) < 1e-5f);
+    }
+
+    // atan2 across all octants and origin/axes
+    REQUIRE(fm::math::atan2(0.0f, 0.0f) == 0.0f);
+    for (int iy = -20; iy <= 20; ++iy) {
+        for (int ix = -20; ix <= 20; ++ix) {
+            if (ix == 0 && iy == 0) continue;
+            const float x = static_cast<float>(ix) * 0.37f;
+            const float y = static_cast<float>(iy) * 0.41f;
+            REQUIRE(std::abs(fm::math::atan2(y, x) - std::atan2(y, x)) < 1e-5f);
+        }
+    }
+
+    // log across subnormals, [1e-7, 1e6], and exact powers of 2
+    for (float v : {1e-40f, 1e-38f, 1e-7f, 1e-4f, 0.25f, 0.5f, 0.70710678f, 1.0f, 1.41421356f, 2.0f, 10.0f, 1e3f, 1e6f}) {
+        REQUIRE(std::abs(fm::math::log(v) - std::log(v)) < 1e-5f);
+    }
+    for (int i = 1; i <= 500; ++i) {
+        const float v = static_cast<float>(i) * 0.031f;
+        REQUIRE(std::abs(fm::math::log(v) - std::log(v)) < 1e-5f);
+    }
+}
+
+TEST_CASE("Phase R3 - Cross-OS FNV-1a Match Recording Hash (2400 Ticks, 0xDEADBEEF)", "[determinism]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    fm::MatchRecording rec;
+
+    sim.initialize_match(state, 0xDEADBEEFULL, fm::FormationId::F_442, fm::FormationId::F_433);
+    sim.simulate_match(state, rec, 2400);
+    REQUIRE(rec.frame_count() == 2400);
+
+    uint64_t hash = 14695981039346656037ULL;
+    for (std::size_t t = 0; t < rec.frame_count(); ++t) {
+        const auto span = rec.get_frame_span(t);
+        const auto* bytes = reinterpret_cast<const uint8_t*>(span.data());
+        const std::size_t byte_len = span.size() * sizeof(float);
+        for (std::size_t b = 0; b < byte_len; ++b) {
+            hash ^= static_cast<uint64_t>(bytes[b]);
+            hash *= 1099511628211ULL;
+        }
+    }
+
+    std::cout << "  [Cross-OS FNV-1a Hash] 2400 ticks (0xDEADBEEF): 0x"
+              << std::hex << std::setw(16) << std::setfill('0') << hash << std::dec << "\n";
+    REQUIRE(hash == 0x530ac4b7dfc8c198ULL);
 }

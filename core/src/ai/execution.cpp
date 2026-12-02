@@ -1,8 +1,9 @@
 #include "fm/ai/execution.hpp"
 #include "fm/engine/ball_physics.hpp"
 #include "fm/engine/pitch.hpp"
+#include "fm/engine/player_kinematics.hpp"
+#include "fm/math/det_math.hpp"
 #include <algorithm>
-#include <cmath>
 
 namespace fm {
 namespace AI {
@@ -22,8 +23,8 @@ float compute_pressure_factor(const MatchState& state, const PlayerAgent& carrie
 }
 
 Vec2 rotate_vec2(const Vec2& v, float rad) {
-    const float c = std::cos(rad);
-    const float s = std::sin(rad);
+    const float c = fm::math::cos(rad);
+    const float s = fm::math::sin(rad);
     return Vec2{v.x * c - v.y * s, v.x * s + v.y * c};
 }
 
@@ -36,7 +37,7 @@ Vec3 predict_goal_plane_arrival(const BallState& initial_ball, float goal_x, flo
         BallPhysics::step(preview, Pitch::DT);
         if ((preview.position.x - goal_x) * attack_dir >= 0.0f) {
             const float dx = preview.position.x - prev_pos.x;
-            const float frac = (std::abs(dx) > 1e-4f)
+            const float frac = (fm::math::fabs(dx) > 1e-4f)
                 ? std::clamp((goal_x - prev_pos.x) / dx, 0.0f, 1.0f)
                 : 1.0f;
             return Vec3{
@@ -45,7 +46,7 @@ Vec3 predict_goal_plane_arrival(const BallState& initial_ball, float goal_x, flo
                 std::max(0.0f, prev_pos.z + (preview.position.z - prev_pos.z) * frac)
             };
         }
-        if (std::abs(preview.position.y) > Pitch::HALF_WIDTH + 2.0f ||
+        if (fm::math::fabs(preview.position.y) > Pitch::HALF_WIDTH + 2.0f ||
             preview.velocity.length_sq() < 1.0f) {
             break;
         }
@@ -94,27 +95,35 @@ void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEv
             ideal_dir = Vec2{attack_dir, 0.0f};
         }
 
+        const float tempo = (player.team_id == 0) ? state.home_tactics.tempo : state.away_tactics.tempo;
+        const float tempo_speed_mult = 0.92f + 0.16f * tempo;
+        const float tempo_disp_mult = 0.92f + 0.16f * tempo;
+
         const float attr_norm = player.attrs.norm(player.attrs.passing);
-        const float sigma_theta = 0.110f * (1.0f - 0.88f * attr_norm) * (1.0f + 0.75f * pressure) * (2.0f - player.stamina_pct);
+        const float sigma_theta = 0.110f * (1.0f - 0.88f * attr_norm) * (1.0f + 0.75f * pressure) * (2.0f - player.stamina_pct) * tempo_disp_mult;
         const float theta_err = state.rng.next_gaussian(0.0f, sigma_theta);
         const float power_err = std::clamp(state.rng.next_gaussian(1.0f, 0.045f * (1.0f - 0.5f * attr_norm)), 0.88f, 1.12f);
 
         const Vec2 exec_dir = rotate_vec2(ideal_dir, theta_err);
-        const float pass_speed = est_speed * power_err;
+        const float pass_speed = est_speed * power_err * tempo_speed_mult;
         // Controlled shin-height loft keeps medium/long passes fast against turf friction without sailing out
         const float vz = std::clamp(0.75f + raw_dist * 0.085f, 0.75f, 2.7f);
 
         state.ball.velocity = Vec3{exec_dir.x * pass_speed, exec_dir.y * pass_speed, vz};
+        state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
         state.ball.owner_slot = -1;
         state.ball.last_touch_slot = static_cast<int8_t>(player_index);
         state.ball.last_touch_team = static_cast<int8_t>(player.team_id);
         state.ball.claim_lock_ticks = 2;
         state.shot_active = false;
+        state.open_play_pass_active = true;
         state.pass_target_slot = player.action_target_slot;
-        state.last_possessing_team = static_cast<int8_t>(player.team_id);
-        state.possession_change_tick = state.tick;
+        if (state.last_possessing_team != static_cast<int8_t>(player.team_id)) {
+            state.last_possessing_team = static_cast<int8_t>(player.team_id);
+            state.possession_change_tick = state.tick;
+        }
 
-        player.facing_rad = std::atan2(exec_dir.y, exec_dir.x);
+        player.facing_rad = fm::math::atan2(exec_dir.y, exec_dir.x);
         player.action_cooldown_ticks = 5;
 
         MatchEvent pass_evt{};
@@ -136,7 +145,7 @@ void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEv
         // Aim toward open side of goal; higher shooting places closer to corner
         const float corner_bias = 0.75f + 1.05f * attr_norm;
         const float aim_y = (opp_gk.position.y >= 0.0f) ? -corner_bias : corner_bias;
-        const float aim_z = 1.25f + 1.15f * state.rng.next_float();
+        const float aim_z = 0.55f + 1.35f * state.rng.next_float();
         const Vec2 aim_2d{goal_x, aim_y};
 
         Vec2 ideal_dir = (aim_2d - ball_2d).normalized();
@@ -144,40 +153,48 @@ void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEv
             ideal_dir = Vec2{attack_dir, 0.0f};
         }
 
-        const float sigma_theta = 0.62f * (1.0f - 0.50f * attr_norm) * (1.0f + 0.55f * pressure) * (2.0f - player.stamina_pct);
+        const float sigma_theta = 0.21f * (1.0f - 0.55f * attr_norm) * (1.0f + 0.55f * pressure) * (1.75f - 0.75f * player.stamina_pct);
         const float theta_err = state.rng.next_gaussian(0.0f, sigma_theta);
         const float power_err = std::clamp(state.rng.next_gaussian(1.0f, 0.09f * (1.0f - 0.5f * attr_norm)), 0.80f, 1.22f);
 
         const Vec2 exec_dir = rotate_vec2(ideal_dir, theta_err);
         const float shot_speed = (18.2f + 10.6f * attr_norm) * power_err;
 
-        const float dist_to_goal = std::max(std::abs(goal_x - ball_2d.x), 1.0f);
+        const float dist_to_goal = std::max(fm::math::fabs(goal_x - ball_2d.x), 1.0f);
         const float vx = exec_dir.x * shot_speed;
         const float vy = exec_dir.y * shot_speed;
-        const float t_est = (std::abs(vx) > 1.0f) ? (dist_to_goal / std::abs(vx)) : (dist_to_goal / shot_speed);
+        const float t_est = (fm::math::fabs(vx) > 1.0f) ? (dist_to_goal / fm::math::fabs(vx)) : (dist_to_goal / shot_speed);
         const float ideal_vz = (aim_z - state.ball.position.z) / std::max(t_est, 0.1f) + 0.5f * 9.81f * t_est;
-        const float sigma_vz = (7.6f + 0.16f * dist_to_goal) * (1.0f - 0.48f * attr_norm) * (1.0f + 0.45f * pressure);
-        const float vz = std::clamp(ideal_vz + state.rng.next_gaussian(0.0f, sigma_vz), 0.3f, 20.0f);
+        const float sigma_vz = (2.4f + 0.06f * dist_to_goal) * (1.0f - 0.45f * attr_norm) * (1.0f + 0.45f * pressure);
+        const float vz = std::clamp(ideal_vz + state.rng.next_gaussian(0.0f, sigma_vz), 0.3f, 18.0f);
 
+        const float curl_sign = ((aim_y >= 0.0f) ? 1.0f : -1.0f) * attack_dir;
+        const float spin_mag = (10.0f + 18.0f * attr_norm) * (0.4f + 0.6f * state.rng.next_float());
+        state.ball.spin_rad_s = Vec3{0.0f, 0.0f, curl_sign * spin_mag};
         state.ball.velocity = Vec3{vx, vy, vz};
         state.ball.owner_slot = -1;
         state.ball.last_touch_slot = static_cast<int8_t>(player_index);
         state.ball.last_touch_team = static_cast<int8_t>(player.team_id);
         state.ball.claim_lock_ticks = 2;
         state.pass_target_slot = -1;
-        state.last_possessing_team = static_cast<int8_t>(player.team_id);
-        state.possession_change_tick = state.tick;
+        state.open_play_pass_active = false;
+        if (state.last_possessing_team != static_cast<int8_t>(player.team_id)) {
+            state.last_possessing_team = static_cast<int8_t>(player.team_id);
+            state.possession_change_tick = state.tick;
+        }
 
-        // Exact drag-aware arrival point at the goal plane
+        // Exact drag-aware & spin-aware arrival point at the goal plane
         const Vec3 arrival_pos = predict_goal_plane_arrival(state.ball, goal_x, attack_dir);
 
         state.shot_active = true;
         state.shot_shooter_slot = static_cast<int8_t>(player_index);
+        state.shot_fired_tick = state.tick;
+        state.shot_gk_start_pos = opp_gk.position;
         state.shot_origin = ball_2d;
         state.shot_target_pos = arrival_pos;
         state.shot_initial_speed = state.ball.velocity.length();
 
-        player.facing_rad = std::atan2(exec_dir.y, exec_dir.x);
+        player.facing_rad = fm::math::atan2(exec_dir.y, exec_dir.x);
         player.action_cooldown_ticks = 6;
 
         const float dist_goal_norm = std::clamp(1.0f - (aim_2d - ball_2d).length() / 32.0f, 0.02f, 0.65f);
@@ -191,7 +208,7 @@ void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEv
         shot_evt.xg_value = xg_est;
         events.push_back(shot_evt);
 
-        if (std::abs(arrival_pos.y) < Pitch::HALF_GOAL_WIDTH && arrival_pos.z < Pitch::GOAL_HEIGHT) {
+        if (fm::math::fabs(arrival_pos.y) < Pitch::HALF_GOAL_WIDTH && arrival_pos.z < Pitch::GOAL_HEIGHT) {
             MatchEvent sot_evt{};
             sot_evt.tick = state.tick;
             sot_evt.type = EventType::ShotOnTarget;
@@ -207,6 +224,30 @@ void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEv
         player.move_target = player.action_target_pos;
     } else if (player.current_action == ActionType::Shield) {
         player.move_target = player.position;
+        const int8_t opp_start = (player.team_id == 0) ? 11 : 0;
+        float min_d2 = 1e9f;
+        Vec2 nearest_opp = player.position;
+        for (int8_t o = opp_start; o < opp_start + 11; ++o) {
+            const Vec2& op = state.players[static_cast<std::size_t>(o)].position;
+            const float d2 = (op - player.position).length_sq();
+            if (d2 < min_d2) {
+                min_d2 = d2;
+                nearest_opp = op;
+            }
+        }
+        if (min_d2 < 100.0f) {
+            const Vec2 away = (player.position - nearest_opp).normalized();
+            if (away.length_sq() > 0.01f) {
+                const float target_angle = fm::math::atan2(away.y, away.x);
+                float diff = target_angle - player.facing_rad;
+                while (diff > fm::math::PI) diff -= fm::math::TWO_PI;
+                while (diff < -fm::math::PI) diff += fm::math::TWO_PI;
+                const float max_turn = 12.0f * Pitch::DT;
+                player.facing_rad += std::clamp(diff, -max_turn, max_turn);
+                while (player.facing_rad > fm::math::PI) player.facing_rad -= fm::math::TWO_PI;
+                while (player.facing_rad < -fm::math::PI) player.facing_rad += fm::math::TWO_PI;
+            }
+        }
     }
 }
 

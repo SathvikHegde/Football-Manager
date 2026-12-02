@@ -6,6 +6,7 @@ namespace fm {
 
 namespace BallPhysics {
     constexpr float DRAG_COEFF = 0.006f;
+    constexpr float MAGNUS_COEFF = 0.0012f;
     constexpr float GRAVITY = -9.81f;
     constexpr float RESTITUTION = 0.55f;
     constexpr float TURF_FRICTION = 0.94f;

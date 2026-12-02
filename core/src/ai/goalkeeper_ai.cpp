@@ -20,15 +20,19 @@ float compute_save_margin(const MatchState& state, uint8_t gk_slot, const Vec3& 
     const Vec2 origin = (state.shot_active)
         ? state.shot_origin
         : Vec2{state.ball.position.x, state.ball.position.y};
+    const Vec2 gk_start_pos = (state.shot_active)
+        ? state.shot_gk_start_pos
+        : gk.position;
 
-    const float d_dive = std::hypot(
-        arrival_pos.y - gk.position.y,
-        std::max(0.0f, shot_target.z - 1.25f));
+    const float dy = arrival_pos.y - gk_start_pos.y;
+    const float dz = std::max(0.0f, shot_target.z - 1.25f);
+    const float d_dive = std::sqrt(dy * dy + dz * dz);
     const float d_shot = std::max((arrival_pos - origin).length(), 1.0f);
-    const float t_flight = (d_shot / shot_speed) * 1.08f;
-    const float t_react = 0.19f - 0.10f * gk.attrs.norm(gk.attrs.positioning);
-    const float standing_arm_span = 1.58f + 0.22f * gk.attrs.norm(gk.attrs.positioning);
-    const float reach = standing_arm_span + std::max(0.0f, t_flight - t_react) * (8.3f + 3.9f * gk.attrs.norm(gk.attrs.acceleration));
+    const float t_flight = d_shot / shot_speed;
+    const float t_react = 0.25f - 0.12f * gk.attrs.norm(gk.attrs.positioning);
+    const float standing_arm_span = 1.05f + 0.20f * gk.attrs.norm(gk.attrs.positioning);
+    const float dive_speed = 4.5f + 3.5f * gk.attrs.norm(gk.attrs.acceleration);
+    const float reach = standing_arm_span + std::max(0.0f, t_flight - t_react) * dive_speed;
 
     return reach - d_dive;
 }
@@ -50,12 +54,21 @@ void update_goalkeeper_position(MatchState& state, uint8_t gk_slot) {
 
     const Vec2 ball_2d{state.ball.position.x, state.ball.position.y};
 
-    // React to an incoming shot headed toward own goal
+    // React to an incoming shot headed toward own goal after reaction delay
     if (state.shot_active && state.shot_shooter_slot >= 0) {
         const uint8_t shooter_team = state.players[static_cast<std::size_t>(state.shot_shooter_slot)].team_id;
         if (shooter_team != team_id) {
             const float toward_goal_vel = state.ball.velocity.x * (-attack_dir);
             if (toward_goal_vel > 2.0f) {
+                const float elapsed_s = (state.tick >= state.shot_fired_tick)
+                    ? static_cast<float>(state.tick - state.shot_fired_tick) * Pitch::DT
+                    : 0.0f;
+                const float t_react = 0.25f - 0.12f * gk.attrs.norm(gk.attrs.positioning);
+                if (elapsed_s < t_react) {
+                    gk.move_target = gk.position;
+                    gk.current_action = ActionType::Idle;
+                    return;
+                }
                 const float target_y = std::clamp(state.shot_target_pos.y, -Pitch::HALF_GOAL_WIDTH, Pitch::HALF_GOAL_WIDTH);
                 gk.move_target = Vec2{own_goal_x + attack_dir * 1.5f, target_y};
                 gk.current_action = ActionType::Save;
@@ -160,6 +173,8 @@ bool resolve_shot_intercept(MatchState& state, uint8_t gk_slot, std::vector<Matc
     events.push_back(save_evt);
 
     state.shot_active = false;
+    state.open_play_pass_active = false;
+    state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
     gk.current_action = ActionType::Save;
 
     if (margin > 0.15f && state.ball.position.z < 2.15f) {
@@ -172,9 +187,12 @@ bool resolve_shot_intercept(MatchState& state, uint8_t gk_slot, std::vector<Matc
                                            -Pitch::HALF_LENGTH + 0.6f, Pitch::HALF_LENGTH - 0.6f);
         state.ball.position.y = gk.position.y;
         state.ball.position.z = 0.0f;
+        state.ball.prev_position = state.ball.position;
         gk.action_cooldown_ticks = 4;
-        state.last_possessing_team = static_cast<int8_t>(gk.team_id);
-        state.possession_change_tick = state.tick;
+        if (state.last_possessing_team != static_cast<int8_t>(gk.team_id)) {
+            state.last_possessing_team = static_cast<int8_t>(gk.team_id);
+            state.possession_change_tick = state.tick;
+        }
     } else {
         // Parried deflection pushed wide away from danger zone
         const float parry_sign_y = (state.shot_target_pos.y >= gk.position.y) ? 1.0f : -1.0f;
@@ -182,6 +200,7 @@ bool resolve_shot_intercept(MatchState& state, uint8_t gk_slot, std::vector<Matc
         const float vy = parry_sign_y * (9.5f + 5.5f * state.rng.next_float());
         state.ball.position.x = std::clamp(state.ball.position.x,
                                            -Pitch::HALF_LENGTH + 0.8f, Pitch::HALF_LENGTH - 0.8f);
+        state.ball.prev_position = state.ball.position;
         state.ball.velocity = Vec3{vx, vy, 2.2f};
         state.ball.owner_slot = -1;
         state.ball.last_touch_slot = static_cast<int8_t>(gk_slot);

@@ -47,6 +47,10 @@ const char* event_type_to_str(fm::EventType et) {
         case fm::EventType::HalfTime:        return "HalfTime";
         case fm::EventType::FullTime:        return "FullTime";
         case fm::EventType::TacticalChange:  return "TacticalChange";
+        case fm::EventType::OwnGoal:         return "OwnGoal";
+        case fm::EventType::ShotBlocked:     return "ShotBlocked";
+        case fm::EventType::RestartRelease:  return "RestartRelease";
+        case fm::EventType::WoodworkHit:     return "WoodworkHit";
         default:                             return "Event";
     }
 }
@@ -69,10 +73,24 @@ std::string format_event_message(const fm::MatchEvent& evt) {
             return "Kickoff taken by " + p1;
         case fm::EventType::Goal:
             return "GOAL! Scored by " + p1;
+        case fm::EventType::OwnGoal:
+            return "OWN GOAL by " + p1;
         case fm::EventType::Shot:
             return "Shot by " + p1;
         case fm::EventType::ShotOnTarget:
             return "Shot on target by " + p1;
+        case fm::EventType::ShotBlocked:
+            return "Shot blocked by " + p1 + " (denied " + p2 + ")";
+        case fm::EventType::WoodworkHit:
+            return "Off the woodwork! Shot by " + p1;
+        case fm::EventType::RestartRelease:
+            return (evt.xg_value >= 0.5f)
+                ? ("Throw-in taken by " + p1 + " to " + p2)
+                : ("Restart pass by " + p1 + " to " + p2);
+        case fm::EventType::OutTouchline:
+            return "Ball out over touchline";
+        case fm::EventType::OutGoalLine:
+            return "Ball out over goal line";
         case fm::EventType::Save:
             return "Save by " + p1 + " (denied " + p2 + ")";
         case fm::EventType::TackleWon:

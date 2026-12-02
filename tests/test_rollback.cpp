@@ -240,3 +240,33 @@ TEST_CASE("Mid-Checkpoint Rollback & Multi-Edit History Consistency", "[rollback
     REQUIRE(frames_byte_identical(recording, baseline_rec, 0, TEST_LIMIT));
 }
 
+TEST_CASE("Phase R3 - Tactical Tempo Wiring Diverges Post-Minute-60 Simulation", "[rollback]") {
+    constexpr uint32_t MINUTE_60_TICK = 60u * 60u * 20u; // 72,000 ticks
+
+    fm::MatchSimulator sim;
+    fm::MatchState state_slow{};
+    fm::MatchRecording rec_slow;
+    fm::CheckpointManager cp_slow;
+
+    sim.initialize_match(state_slow, 0xDEADBEEFULL, fm::FormationId::F_442, fm::FormationId::F_433);
+    sim.simulate_match(state_slow, rec_slow, cp_slow, fm::Pitch::TICKS_FULL_TIME);
+
+    fm::MatchState state_fast = state_slow;
+    fm::MatchRecording rec_fast = rec_slow;
+    fm::CheckpointManager cp_fast = cp_slow;
+
+    fm::TacticalConfig slow_cfg = fm::get_default_tactics(fm::FormationId::F_442);
+    slow_cfg.tempo = 0.10f;
+    fm::TacticalConfig fast_cfg = fm::get_default_tactics(fm::FormationId::F_442);
+    fast_cfg.tempo = 0.90f;
+
+    REQUIRE(sim.rollback_and_resimulate(
+        state_slow, rec_slow, cp_slow, MINUTE_60_TICK, &slow_cfg, nullptr, fm::Pitch::TICKS_FULL_TIME));
+    REQUIRE(sim.rollback_and_resimulate(
+        state_fast, rec_fast, cp_fast, MINUTE_60_TICK, &fast_cfg, nullptr, fm::Pitch::TICKS_FULL_TIME));
+
+    REQUIRE(frames_byte_identical(rec_slow, rec_fast, 0, MINUTE_60_TICK));
+    const std::size_t divergent = count_divergent_frames(rec_slow, rec_fast, MINUTE_60_TICK, fm::Pitch::TICKS_FULL_TIME);
+    REQUIRE(divergent > 5000);
+}
+

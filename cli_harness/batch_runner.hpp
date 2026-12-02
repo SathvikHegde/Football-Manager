@@ -54,6 +54,8 @@ struct BatchAggregate {
     double away_possession_pct{50.0};
 
     double saves_per_match{0.0};
+    double shots_blocked_per_match{0.0};
+    double woodwork_hits_per_match{0.0};
     double interceptions_per_match{0.0};
     double tackles_per_match{0.0};
     double corners_per_match{0.0};

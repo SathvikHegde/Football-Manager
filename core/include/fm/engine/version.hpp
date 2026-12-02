@@ -8,7 +8,7 @@ namespace fm {
 }
 
 [[nodiscard]] constexpr std::string_view engine_version() noexcept {
-    return "0.4.0-stage4";
+    return "0.5.0-r3";
 }
 
 } // namespace fm

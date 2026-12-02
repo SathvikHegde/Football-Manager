@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include "fm/math/det_math.hpp"
 
 namespace fm {
 
@@ -28,7 +29,7 @@ struct RngState {
     float next_gaussian(float mean, float stddev) {
         float u1 = std::max(1e-7f, next_float());
         float u2 = next_float();
-        float z0 = std::sqrt(-2.0f * std::log(u1)) * std::cos(6.28318530718f * u2);
+        float z0 = std::sqrt(-2.0f * fm::math::log(u1)) * fm::math::cos(6.28318530718f * u2);
         return mean + z0 * stddev;
     }
 

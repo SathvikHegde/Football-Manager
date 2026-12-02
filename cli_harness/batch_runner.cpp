@@ -44,6 +44,8 @@ BatchAggregate compute_aggregate(const std::vector<MatchStats>& stats, double wa
     uint64_t sum_home_pass_cmp = 0;
     uint64_t sum_away_pass_cmp = 0;
     uint64_t sum_saves = 0;
+    uint64_t sum_blocked = 0;
+    uint64_t sum_woodwork = 0;
     uint64_t sum_interceptions = 0;
     uint64_t sum_tackles = 0;
     uint64_t sum_corners = 0;
@@ -70,6 +72,8 @@ BatchAggregate compute_aggregate(const std::vector<MatchStats>& stats, double wa
         sum_home_pass_cmp += m.home.passes_completed;
         sum_away_pass_cmp += m.away.passes_completed;
         sum_saves += static_cast<uint64_t>(m.home.saves) + m.away.saves;
+        sum_blocked += static_cast<uint64_t>(m.home.shots_blocked) + m.away.shots_blocked;
+        sum_woodwork += static_cast<uint64_t>(m.home.woodwork_hits) + m.away.woodwork_hits;
         sum_interceptions += static_cast<uint64_t>(m.home.interceptions) + m.away.interceptions;
         sum_tackles += static_cast<uint64_t>(m.home.tackles_won) + m.away.tackles_won;
         sum_corners += static_cast<uint64_t>(m.home.corners) + m.away.corners;
@@ -113,6 +117,8 @@ BatchAggregate compute_aggregate(const std::vector<MatchStats>& stats, double wa
     agg.away_possession_pct = (total_poss > 0) ? (100.0 * static_cast<double>(sum_away_poss) / static_cast<double>(total_poss)) : 50.0;
 
     agg.saves_per_match = static_cast<double>(sum_saves) / n;
+    agg.shots_blocked_per_match = static_cast<double>(sum_blocked) / n;
+    agg.woodwork_hits_per_match = static_cast<double>(sum_woodwork) / n;
     agg.interceptions_per_match = static_cast<double>(sum_interceptions) / n;
     agg.tackles_per_match = static_cast<double>(sum_tackles) / n;
     agg.corners_per_match = static_cast<double>(sum_corners) / n;
@@ -394,6 +400,8 @@ void print_batch_summary(const BatchConfig& config, const BatchResult& result) {
               << "% | Home/Away Pass %: " << agg.home_pass_pct << "% / " << agg.away_pass_pct << "%\n";
     std::cout << " Passes/Match:      " << agg.passes_per_match
               << " | Saves/Match: " << agg.saves_per_match
+              << " | Blocks: " << agg.shots_blocked_per_match
+              << " | Woodwork: " << agg.woodwork_hits_per_match
               << " | xG/Match: " << std::setprecision(2) << agg.xg_per_match << "\n";
     std::cout << std::setprecision(1);
     std::cout << " Interceptions:     " << agg.interceptions_per_match

@@ -24,6 +24,10 @@ struct FrameMeta {
     [[nodiscard]] constexpr bool operator==(const FrameMeta& o) const = default;
 };
 
+/// Stores per-tick snapshots, metadata, and match events.
+/// Frame indexing convention: frame index `idx` (0 .. TICKS_FULL_TIME - 1)
+/// represents the state at the end of `state.tick == idx + 1`
+/// (i.e. `FrameSnapshot::data[0] == static_cast<float>(idx + 1)`).
 class MatchRecording {
 public:
     MatchRecording() = default;

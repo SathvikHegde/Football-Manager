@@ -1,5 +1,5 @@
 #include "fm/engine/player_kinematics.hpp"
-#include <cmath>
+#include "fm/math/det_math.hpp"
 #include <algorithm>
 
 namespace fm {
@@ -44,7 +44,7 @@ void step(PlayerAgent& player, const Vec2& target_pos, float dt) {
 
     Vec2 facing_target_vec = (target_dir.length_sq() > 0.01f) ? target_dir : player.velocity;
     if (facing_target_vec.length_sq() > 0.01f) {
-        float target_angle = std::atan2(facing_target_vec.y, facing_target_vec.x);
+        float target_angle = fm::math::atan2(facing_target_vec.y, facing_target_vec.x);
         float angle_diff = target_angle - player.facing_rad;
         constexpr float PI = 3.14159265358979323846f;
         constexpr float TWO_PI = 2.0f * PI;

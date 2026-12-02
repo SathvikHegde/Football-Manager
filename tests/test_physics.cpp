@@ -196,7 +196,7 @@ TEST_CASE("Sandbox Demo Simulation - 1000 Ticks Complete Data Contract", "[physi
     for (std::size_t t = 0; t < 1000; ++t) {
         auto span = recording.get_frame_span(t);
         REQUIRE(span.size() == fm::FLOATS_PER_FRAME);
-        REQUIRE(span[0] == static_cast<float>(t));
+        REQUIRE(span[0] == static_cast<float>(t + 1));
 
         float bx = span[1];
         float by = span[2];
@@ -233,5 +233,134 @@ TEST_CASE("Sandbox Demo Simulation - 1000 Ticks Complete Data Contract", "[physi
     // Demonstrates elevated 3D ball motion and realistic ground touches
     REQUIRE(max_ball_z > 3.0f);
     REQUIRE(had_bounce_z0);
+}
+
+TEST_CASE("Phase R3 - Swept Woodwork Rebounds Post & Crossbar Shots", "[physics]") {
+    // 1. Goalpost hit (y = 3.66m, z = 1.2m)
+    {
+        fm::MatchSimulator sim;
+        fm::MatchState state{};
+        sim.initialize_match(state, 123ULL);
+        state.play_state = fm::PlayState::OpenPlay;
+        for (auto& p : state.players) {
+            p.position = fm::Vec2{0.0f, -25.0f};
+            p.move_target = p.position;
+        }
+        state.ball.owner_slot = -1;
+        state.ball.position = fm::Vec3{51.8f, 3.66f, 1.2f};
+        state.ball.prev_position = state.ball.position;
+        state.ball.velocity = fm::Vec3{26.0f, 0.0f, 0.0f};
+        state.shot_active = true;
+        state.shot_shooter_slot = 9;
+
+        sim.step_tick(state);
+
+        REQUIRE(state.score_home == 0);
+        REQUIRE(state.play_state == fm::PlayState::OpenPlay);
+        REQUIRE_FALSE(state.shot_active);
+        REQUIRE(state.ball.position.x < 52.5f);
+        REQUIRE(state.ball.velocity.x < 0.0f);
+
+        bool found_woodwork = false;
+        for (const auto& evt : sim.recent_events()) {
+            if (evt.type == fm::EventType::WoodworkHit) {
+                found_woodwork = true;
+            }
+        }
+        REQUIRE(found_woodwork);
+    }
+
+    // 2. Crossbar hit (z = 2.44m, y = 0.0m)
+    {
+        fm::MatchSimulator sim;
+        fm::MatchState state{};
+        sim.initialize_match(state, 456ULL);
+        state.play_state = fm::PlayState::OpenPlay;
+        for (auto& p : state.players) {
+            p.position = fm::Vec2{0.0f, -25.0f};
+            p.move_target = p.position;
+        }
+        state.ball.owner_slot = -1;
+        state.ball.position = fm::Vec3{51.8f, 0.0f, 2.44f};
+        state.ball.prev_position = state.ball.position;
+        state.ball.velocity = fm::Vec3{26.0f, 0.0f, 0.49f};
+        state.shot_active = true;
+        state.shot_shooter_slot = 9;
+
+        sim.step_tick(state);
+
+        REQUIRE(state.score_home == 0);
+        REQUIRE_FALSE(state.shot_active);
+        REQUIRE(state.ball.position.x < 52.5f);
+        REQUIRE(state.ball.velocity.x < 0.0f);
+
+        bool found_woodwork = false;
+        for (const auto& evt : sim.recent_events()) {
+            if (evt.type == fm::EventType::WoodworkHit) {
+                found_woodwork = true;
+            }
+        }
+        REQUIRE(found_woodwork);
+    }
+}
+
+TEST_CASE("Phase R3 - Anti-Tunneling Swept Interception on 25 m/s Pass", "[physics]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    sim.initialize_match(state, 777ULL);
+    state.play_state = fm::PlayState::OpenPlay;
+
+    // Move all players well away from origin except defender slot 13
+    for (std::size_t i = 0; i < 22; ++i) {
+        state.players[i].position = fm::Vec2{(i < 11) ? -40.0f : 40.0f, 28.0f};
+        state.players[i].move_target = state.players[i].position;
+        state.players[i].action_cooldown_ticks = 0;
+    }
+
+    // Place Away defender directly on the pass path at (0, 0)
+    state.players[13].position = fm::Vec2{0.0f, 0.0f};
+    state.players[13].move_target = fm::Vec2{0.0f, 0.0f};
+    state.players[13].attrs.tackling = 14;
+
+    // 25 m/s pass from x = -0.60m -> crosses through x = 0.0m to +0.65m in a single 0.05s tick
+    state.ball.owner_slot = -1;
+    state.ball.last_touch_slot = 9;
+    state.ball.last_touch_team = 0;
+    state.ball.claim_lock_ticks = 0;
+    state.open_play_pass_active = true;
+    state.shot_active = false;
+    state.pass_target_slot = 10;
+    state.ball.position = fm::Vec3{-0.60f, 0.0f, 0.30f};
+    state.ball.prev_position = state.ball.position;
+    state.ball.velocity = fm::Vec3{25.0f, 0.0f, 0.0f};
+
+    sim.step_tick(state);
+
+    REQUIRE(state.ball.owner_slot == 13);
+    bool found_intercept = false;
+    for (const auto& evt : sim.recent_events()) {
+        if (evt.type == fm::EventType::PassIntercepted && evt.primary_slot == 13) {
+            found_intercept = true;
+        }
+    }
+    REQUIRE(found_intercept);
+}
+
+TEST_CASE("Phase R3 - Magnus Spin Physics Curves Airborne Ball", "[physics]") {
+    fm::BallState straight{};
+    straight.position = fm::Vec3{0.0f, 0.0f, 0.5f};
+    straight.velocity = fm::Vec3{22.0f, 0.0f, 6.0f};
+
+    fm::BallState curved = straight;
+    curved.spin_rad_s = fm::Vec3{0.0f, 0.0f, 25.0f};
+
+    for (int i = 0; i < 20; ++i) {
+        fm::BallPhysics::step(straight, 0.05f);
+        fm::BallPhysics::step(curved, 0.05f);
+    }
+
+    REQUIRE(std::abs(straight.position.y) < 1e-5f);
+    REQUIRE(curved.position.y > 0.15f);
+    REQUIRE(curved.spin_rad_s.z < 25.0f);
 }
 

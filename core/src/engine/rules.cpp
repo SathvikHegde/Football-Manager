@@ -1,8 +1,8 @@
 #include "fm/engine/rules.hpp"
 #include "fm/engine/pitch.hpp"
 #include "fm/ai/tactical_anchors.hpp"
+#include "fm/math/det_math.hpp"
 #include <algorithm>
-#include <cmath>
 
 namespace fm {
 
@@ -34,15 +34,28 @@ void MatchRules::setup_kickoff(MatchState& state, uint8_t kicking_team) {
     state.restart_timer_ticks = 12; // 0.6s setup pause
 
     state.ball.position = Vec3{0.0f, 0.0f, 0.0f};
+    state.ball.prev_position = state.ball.position;
     state.ball.velocity = Vec3{0.0f, 0.0f, 0.0f};
     state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
     state.ball.owner_slot = -1;
     state.ball.claim_lock_ticks = 0;
     state.shot_active = false;
+    state.open_play_pass_active = false;
+    state.shot_fired_tick = 0;
+    state.shot_gk_start_pos = Vec2{0.0f, 0.0f};
     state.pass_target_slot = -1;
+    state.last_possessing_team = -1;
+    state.possession_change_tick = 0;
     state.stuck_ball_ticks = 0;
 
+    const int8_t team_start = (kicking_team == 0) ? 0 : 11;
     int8_t taker_slot = (kicking_team == 0) ? 9 : 20;
+    for (int8_t i = team_start + 1; i < team_start + 11; ++i) {
+        if (state.players[static_cast<std::size_t>(i)].role == RoleId::Forward) {
+            taker_slot = i;
+            break;
+        }
+    }
     state.restart_taker_slot = taker_slot;
 
     for (std::size_t i = 0; i < 22; ++i) {
@@ -112,8 +125,11 @@ void MatchRules::execute_restart(MatchState& state, std::vector<MatchEvent>& eve
         // Avoid passing back to GK on throw-in / corner / goal kick
         if (prev_state != PlayState::Kickoff && mate.role == RoleId::Goalkeeper) continue;
 
+        const float min_target_dist = (prev_state == PlayState::ThrowIn)
+            ? 2.5f
+            : ((prev_state == PlayState::Corner) ? 3.5f : 4.0f);
         float d = (mate.position - ball_2d).length();
-        if (d < 4.0f || d > 45.0f) continue;
+        if (d < min_target_dist || d > 45.0f) continue;
 
         // Check nearest opponent to candidate receiver AND passing lane clearance
         float min_opp = 1e9f;
@@ -168,13 +184,14 @@ void MatchRules::execute_restart(MatchState& state, std::vector<MatchEvent>& eve
 
     // Modest Gaussian angular variance
     float err_rad = state.rng.next_gaussian(0.0f, 0.04f);
-    float c = std::cos(err_rad);
-    float s = std::sin(err_rad);
+    float c = fm::math::cos(err_rad);
+    float s = fm::math::sin(err_rad);
     Vec2 noisy_dir{dir.x * c - dir.y * s, dir.x * s + dir.y * c};
 
     float dist = (target_pos - ball_2d).length();
     float speed = std::clamp(11.0f + dist * 0.42f, 11.0f, 24.0f);
     float vz = 0.0f;
+    Vec3 restart_spin{0.0f, 0.0f, 0.0f};
     if (prev_state == PlayState::ThrowIn) {
         vz = 1.6f;
     } else if (prev_state == PlayState::GoalKick) {
@@ -183,25 +200,29 @@ void MatchRules::execute_restart(MatchState& state, std::vector<MatchEvent>& eve
     } else if (prev_state == PlayState::Corner) {
         speed = std::clamp(14.0f + dist * 0.35f, 14.0f, 24.0f);
         vz = 3.6f;
+        restart_spin.z = ((ball_2d.y >= 0.0f) ? 1.0f : -1.0f) * attack_dir * 16.0f;
     }
 
     // Ensure ball starts just inside the field lines on restart
     state.ball.position.x = std::clamp(state.ball.position.x, -Pitch::HALF_LENGTH + 0.25f, Pitch::HALF_LENGTH - 0.25f);
     state.ball.position.y = std::clamp(state.ball.position.y, -Pitch::HALF_WIDTH + 0.25f, Pitch::HALF_WIDTH - 0.25f);
     state.ball.position.z = (prev_state == PlayState::ThrowIn) ? 1.4f : 0.0f;
+    state.ball.prev_position = state.ball.position;
     state.ball.velocity = Vec3{noisy_dir.x * speed, noisy_dir.y * speed, vz};
+    state.ball.spin_rad_s = restart_spin;
     state.ball.owner_slot = -1;
     state.ball.last_touch_slot = taker_slot;
     state.ball.last_touch_team = static_cast<int8_t>(restart_team);
     state.ball.claim_lock_ticks = 4;
 
-    taker.facing_rad = std::atan2(noisy_dir.y, noisy_dir.x);
+    taker.facing_rad = fm::math::atan2(noisy_dir.y, noisy_dir.x);
     taker.current_action = ActionType::Pass;
     taker.action_cooldown_ticks = 4;
 
     state.last_possessing_team = static_cast<int8_t>(restart_team);
-    state.possession_change_tick = state.tick;
+    state.possession_change_tick = 0;
     state.shot_active = false;
+    state.open_play_pass_active = false;
     state.pass_target_slot = best_target;
     state.stuck_ball_ticks = 0;
 
@@ -214,13 +235,14 @@ void MatchRules::execute_restart(MatchState& state, std::vector<MatchEvent>& eve
         events.push_back(ko_evt);
     }
 
-    MatchEvent pass_evt{};
-    pass_evt.tick = state.tick;
-    pass_evt.type = EventType::Pass;
-    pass_evt.primary_slot = taker_slot;
-    pass_evt.secondary_slot = best_target;
-    pass_evt.location = ball_2d;
-    events.push_back(pass_evt);
+    MatchEvent rel_evt{};
+    rel_evt.tick = state.tick;
+    rel_evt.type = EventType::RestartRelease;
+    rel_evt.primary_slot = taker_slot;
+    rel_evt.secondary_slot = best_target;
+    rel_evt.location = ball_2d;
+    rel_evt.xg_value = (prev_state == PlayState::ThrowIn) ? 1.0f : 0.0f;
+    events.push_back(rel_evt);
 
     state.play_state = PlayState::OpenPlay;
     state.restart_taker_slot = -1;
@@ -235,7 +257,10 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
         state.restart_timer_ticks = 40;
         state.ball.owner_slot = -1;
         state.ball.velocity = Vec3{0.0f, 0.0f, 0.0f};
+        state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
+        state.ball.prev_position = state.ball.position;
         state.shot_active = false;
+        state.open_play_pass_active = false;
 
         MatchEvent evt{};
         evt.tick = state.tick;
@@ -284,47 +309,73 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
 
     const auto& ball = state.ball;
 
-    // 3. Goal detection (checked in OpenPlay and Kickoff for unit test compatibility)
-    if ((state.play_state == PlayState::OpenPlay || state.play_state == PlayState::Kickoff) &&
-        std::abs(ball.position.x) > Pitch::HALF_LENGTH &&
-        std::abs(ball.position.y) < Pitch::HALF_GOAL_WIDTH &&
-        ball.position.z < Pitch::GOAL_HEIGHT) {
-
-        const bool hit_pos_x_goal = (ball.position.x > 0.0f);
-        const bool home_scored = (state.half == 1) ? hit_pos_x_goal : !hit_pos_x_goal;
-
-        MatchEvent goal_evt{};
-        goal_evt.tick = state.tick;
-        goal_evt.type = EventType::Goal;
-        goal_evt.primary_slot = ball.last_touch_slot;
-        goal_evt.location = Vec2{ball.position.x, ball.position.y};
-
-        if (home_scored) {
-            state.score_home++;
-            state.kickoff_team = 1; // Conceding away team kicks off
-        } else {
-            state.score_away++;
-            state.kickoff_team = 0; // Conceding home team kicks off
+    // 3. Goal detection (strictly OpenPlay, evaluated at exact swept goal-line crossing)
+    if (state.play_state == PlayState::OpenPlay && fm::math::fabs(ball.position.x) > Pitch::HALF_LENGTH) {
+        const float goal_x = (ball.position.x > 0.0f) ? Pitch::HALF_LENGTH : -Pitch::HALF_LENGTH;
+        float y_cross = ball.position.y;
+        float z_cross = ball.position.z;
+        const float dx = ball.position.x - ball.prev_position.x;
+        if (fm::math::fabs(ball.prev_position.x) <= Pitch::HALF_LENGTH + 1e-4f && fm::math::fabs(dx) > 1e-5f) {
+            const float t = std::clamp((goal_x - ball.prev_position.x) / dx, 0.0f, 1.0f);
+            y_cross = ball.prev_position.y + t * (ball.position.y - ball.prev_position.y);
+            z_cross = ball.prev_position.z + t * (ball.position.z - ball.prev_position.z);
         }
 
-        events.push_back(goal_evt);
-        state.play_state = PlayState::GoalScored;
-        state.restart_timer_ticks = 60; // 3 seconds celebration delay
-        state.ball.owner_slot = -1;
-        state.shot_active = false;
-        state.ball.position.x = std::clamp(state.ball.position.x, -Pitch::HALF_LENGTH - 1.8f, Pitch::HALF_LENGTH + 1.8f);
-        state.ball.position.y = std::clamp(state.ball.position.y, -Pitch::HALF_GOAL_WIDTH + 0.3f, Pitch::HALF_GOAL_WIDTH - 0.3f);
-        state.ball.velocity = state.ball.velocity * 0.25f;
-        return;
+        if (fm::math::fabs(y_cross) < Pitch::HALF_GOAL_WIDTH && z_cross >= 0.0f && z_cross < Pitch::GOAL_HEIGHT) {
+            const bool hit_pos_x_goal = (goal_x > 0.0f);
+            const bool home_scored = (state.half == 1) ? hit_pos_x_goal : !hit_pos_x_goal;
+            const int8_t scoring_team = home_scored ? 0 : 1;
+            const bool is_own_goal = (ball.last_touch_team >= 0 && ball.last_touch_team != scoring_team);
+
+            MatchEvent goal_evt{};
+            goal_evt.tick = state.tick;
+            goal_evt.type = is_own_goal ? EventType::OwnGoal : EventType::Goal;
+            goal_evt.primary_slot = ball.last_touch_slot;
+            goal_evt.secondary_slot = is_own_goal
+                ? (state.shot_active ? state.shot_shooter_slot : int8_t{-1})
+                : int8_t{-1};
+            goal_evt.location = Vec2{goal_x, y_cross};
+
+            if (home_scored) {
+                state.score_home++;
+                state.kickoff_team = 1; // Conceding away team kicks off
+            } else {
+                state.score_away++;
+                state.kickoff_team = 0; // Conceding home team kicks off
+            }
+
+            events.push_back(goal_evt);
+            state.play_state = PlayState::GoalScored;
+            state.restart_timer_ticks = 60; // 3 seconds celebration delay
+            state.ball.owner_slot = -1;
+            state.shot_active = false;
+            state.open_play_pass_active = false;
+            state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
+            state.ball.position.x = std::clamp(state.ball.position.x, -Pitch::HALF_LENGTH - 1.8f, Pitch::HALF_LENGTH + 1.8f);
+            state.ball.position.y = std::clamp(state.ball.position.y, -Pitch::HALF_GOAL_WIDTH + 0.3f, Pitch::HALF_GOAL_WIDTH - 0.3f);
+            state.ball.prev_position = state.ball.position;
+            state.ball.velocity = state.ball.velocity * 0.25f;
+            return;
+        }
     }
 
     // 4. Out-of-bounds detection in OpenPlay
     if (state.play_state == PlayState::OpenPlay) {
         // Endline crossing (outside goal mouth or over crossbar) -> Corner or GoalKick
-        if (std::abs(ball.position.x) > Pitch::HALF_LENGTH) {
+        if (fm::math::fabs(ball.position.x) > Pitch::HALF_LENGTH) {
             const uint8_t defending_team = ((ball.position.x > 0.0f) == (state.half == 1)) ? 1 : 0;
+
+            MatchEvent out_evt{};
+            out_evt.tick = state.tick;
+            out_evt.type = EventType::OutGoalLine;
+            out_evt.primary_slot = ball.last_touch_slot;
+            out_evt.location = Vec2{ball.position.x, ball.position.y};
+            events.push_back(out_evt);
+
             state.ball.owner_slot = -1;
             state.shot_active = false;
+            state.open_play_pass_active = false;
+            state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
             state.ball.velocity = Vec3{0.0f, 0.0f, 0.0f};
 
             if (ball.last_touch_team == static_cast<int8_t>(defending_team)) {
@@ -341,6 +392,7 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
                 state.restart_team = static_cast<int8_t>(attacking_team);
                 state.restart_spot = Vec2{corner_x, corner_y};
                 state.ball.position = Vec3{corner_x, corner_y, 0.0f};
+                state.ball.prev_position = state.ball.position;
                 state.restart_timer_ticks = 28;
                 state.restart_taker_slot = select_nearest_outfield_taker(state, attacking_team, state.restart_spot);
 
@@ -361,6 +413,7 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
                 state.restart_team = static_cast<int8_t>(defending_team);
                 state.restart_spot = Vec2{gk_x, gk_y};
                 state.ball.position = Vec3{gk_x, gk_y, 0.0f};
+                state.ball.prev_position = state.ball.position;
                 state.restart_timer_ticks = 28;
                 state.restart_taker_slot = (defending_team == 0) ? 0 : 11;
 
@@ -375,22 +428,32 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
         }
 
         // Touchline crossing -> ThrowIn
-        if (std::abs(ball.position.y) > Pitch::HALF_WIDTH) {
+        if (fm::math::fabs(ball.position.y) > Pitch::HALF_WIDTH) {
             const uint8_t restart_team = (ball.last_touch_team == 0) ? 1 : 0;
             const float throw_x = std::clamp(ball.position.x, -Pitch::HALF_LENGTH + 1.0f, Pitch::HALF_LENGTH - 1.0f);
             const float throw_y = (ball.position.y > 0.0f) ? Pitch::HALF_WIDTH : -Pitch::HALF_WIDTH;
+
+            MatchEvent out_evt{};
+            out_evt.tick = state.tick;
+            out_evt.type = EventType::OutTouchline;
+            out_evt.primary_slot = ball.last_touch_slot;
+            out_evt.location = Vec2{ball.position.x, ball.position.y};
+            events.push_back(out_evt);
 
             state.play_state = PlayState::ThrowIn;
             state.restart_team = static_cast<int8_t>(restart_team);
             state.restart_spot = Vec2{throw_x, throw_y};
             state.ball.owner_slot = -1;
             state.shot_active = false;
+            state.open_play_pass_active = false;
+            state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
             state.ball.velocity = Vec3{0.0f, 0.0f, 0.0f};
             state.ball.position = Vec3{
                 throw_x,
                 (throw_y > 0.0f) ? (Pitch::HALF_WIDTH - 0.20f) : (-Pitch::HALF_WIDTH + 0.20f),
                 0.0f
             };
+            state.ball.prev_position = state.ball.position;
             state.restart_timer_ticks = 24;
             state.restart_taker_slot = select_nearest_outfield_taker(state, restart_team, state.restart_spot);
 

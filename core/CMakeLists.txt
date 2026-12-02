@@ -35,6 +35,6 @@ set_target_properties(fm_core PROPERTIES
 
 target_compile_options(fm_core PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX /permissive- /utf-8 /Zc:__cplusplus /fp:precise>
-    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic -Werror -ffp-contract=off>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic -Werror -ffp-contract=off -fno-fast-math>
 )
 

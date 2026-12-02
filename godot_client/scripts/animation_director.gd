@@ -22,6 +22,10 @@ const EVT_THROW_IN: int = 14
 const EVT_HALF_TIME: int = 15
 const EVT_FULL_TIME: int = 16
 const EVT_TACTICAL_CHANGE: int = 17
+const EVT_OWN_GOAL: int = 18
+const EVT_SHOT_BLOCKED: int = 19
+const EVT_RESTART_RELEASE: int = 20
+const EVT_WOODWORK_HIT: int = 21
 
 const PASS_LEAD_TICKS: int = 4
 const SHOT_LEAD_TICKS: int = 5
@@ -62,13 +66,16 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 		var loc_y := float(packed[base + 5])
 		var evt_frame := _event_tick_to_frame_index(evt_tick)
 
-		if evt_type == EVT_GOAL:
+		if evt_type == EVT_GOAL or evt_type == EVT_OWN_GOAL:
 			var is_first_half := (evt_tick <= 54000)
 			var home_scored := ((loc_x > 0.0) == is_first_half)
-			var is_own_goal := (primary_slot < 0 or primary_slot >= 22 or ((primary_slot < 11) != home_scored))
+			var is_own_goal := (evt_type == EVT_OWN_GOAL) or (primary_slot < 0 or primary_slot >= 22 or ((primary_slot < 11) != home_scored))
 			var celebrate_slot := primary_slot
 			if is_own_goal:
-				celebrate_slot = _resolve_own_goal_celebration_slot(bridge, evt_frame, home_scored, Vector2(loc_x, loc_y))
+				if secondary_slot >= 0 and secondary_slot < 22 and ((secondary_slot < 11) == home_scored):
+					celebrate_slot = secondary_slot
+				else:
+					celebrate_slot = _resolve_own_goal_celebration_slot(bridge, evt_frame, home_scored, Vector2(loc_x, loc_y))
 			if celebrate_slot >= 0 and celebrate_slot < 22:
 				triggers.append({
 					"trigger_tick": evt_frame + GOAL_CELEBRATE_DELAY_TICKS,
@@ -97,6 +104,22 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"slot": primary_slot,
 					"secondary_slot": secondary_slot,
 					"action": &"Pass",
+					"essential": false,
+				})
+			EVT_RESTART_RELEASE:
+				var is_throw_release := false
+				if absf(loc_y) >= 33.0 and bridge and bridge.has_method("get_frame_data"):
+					var rel_frame: PackedFloat32Array = bridge.get_frame_data(evt_frame)
+					if rel_frame.size() >= 93 and rel_frame[3] > 0.8:
+						is_throw_release = true
+				var rel_action: StringName = &"GK_Throw" if is_throw_release else &"Pass"
+				triggers.append({
+					"trigger_tick": maxi(0, evt_frame - PASS_LEAD_TICKS),
+					"event_tick": evt_tick,
+					"event_type": evt_type,
+					"slot": primary_slot,
+					"secondary_slot": secondary_slot,
+					"action": rel_action,
 					"essential": false,
 				})
 			EVT_SHOT:

@@ -15,6 +15,8 @@ struct TeamMatchStats {
     uint16_t passes_completed{0};
     uint16_t interceptions{0};
     uint16_t tackles_won{0};
+    uint16_t shots_blocked{0};
+    uint16_t woodwork_hits{0};
     uint16_t dribbles{0};
     uint16_t corners{0};
     uint16_t throw_ins{0};

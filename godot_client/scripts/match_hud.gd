@@ -34,7 +34,10 @@ const MAJOR_EVENT_TYPES := {
 	14: true, # ThrowIn
 	15: true, # HalfTime
 	16: true, # FullTime
-	17: true  # TacticalChange
+	17: true, # TacticalChange
+	18: true, # OwnGoal
+	19: true, # ShotBlocked
+	21: true  # WoodworkHit
 }
 
 func _ready() -> void:
@@ -150,9 +153,9 @@ func update_hud(tick: int, hud_state: Dictionary) -> void:
 			var ts := _format_clock(evt_tick)
 			var msg := str(evt.get("message", ""))
 			var color_hex := "#d8dee9"
-			if etype == 9: # Goal
+			if etype == 9 or etype == 18: # Goal / OwnGoal
 				color_hex = "#ffd54f"
-			elif etype == 6 or etype == 7: # Shot
+			elif etype == 6 or etype == 7 or etype == 21: # Shot / SoT / WoodworkHit
 				color_hex = "#88c0d0"
 			elif etype == 8: # Save
 				color_hex = "#a3be8c"

@@ -61,6 +61,12 @@ void MatchStats::accumulate_events(const std::vector<MatchEvent>& events) noexce
             case EventType::TackleWon:
                 team.tackles_won++;
                 break;
+            case EventType::ShotBlocked:
+                team.shots_blocked++;
+                break;
+            case EventType::WoodworkHit:
+                team.woodwork_hits++;
+                break;
             case EventType::Dribble:
                 team.dribbles++;
                 break;

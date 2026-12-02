@@ -10,7 +10,7 @@
 #include "fm/ai/utility_ai.hpp"
 #include "fm/ai/goalkeeper_ai.hpp"
 #include "fm/ai/execution.hpp"
-#include <cmath>
+#include "fm/math/det_math.hpp"
 #include <array>
 #include <algorithm>
 
@@ -78,19 +78,110 @@ void step_player_with_bounds(PlayerAgent& player, const Vec2& target_pos, float 
     player.position.y = std::clamp(player.position.y, -Pitch::HALF_WIDTH - 1.5f, Pitch::HALF_WIDTH + 1.5f);
 }
 
-void update_stamina(PlayerAgent& player, float dt) {
+void update_stamina(PlayerAgent& player, float dt, float tempo) {
     const float speed_ratio = std::clamp(player.velocity.length() / 9.2f, 0.0f, 1.0f);
     const float stamina_resilience = 1.25f - 0.55f * player.attrs.norm(player.attrs.stamina);
-    const float drain_rate = (0.000030f + 0.000060f * speed_ratio) * stamina_resilience;
+    const float tempo_mult = 0.88f + 0.24f * std::clamp(tempo, 0.0f, 1.0f);
+    const float drain_rate = (0.000030f + 0.000060f * speed_ratio) * stamina_resilience * tempo_mult;
     player.stamina_pct = std::clamp(player.stamina_pct - drain_rate * dt, 0.15f, 1.0f);
 }
 
 void sync_ball_to_carrier(MatchState& state) {
     if (state.ball.owner_slot < 0 || state.ball.owner_slot >= 22) return;
     const auto& carrier = state.players[static_cast<std::size_t>(state.ball.owner_slot)];
-    const Vec2 dir{std::cos(carrier.facing_rad), std::sin(carrier.facing_rad)};
+    const Vec2 dir{fm::math::cos(carrier.facing_rad), fm::math::sin(carrier.facing_rad)};
     state.ball.position = Vec3{carrier.position.x + dir.x * 0.55f, carrier.position.y + dir.y * 0.55f, 0.0f};
     state.ball.velocity = Vec3{carrier.velocity.x, carrier.velocity.y, 0.0f};
+}
+
+struct SegmentClosestResult {
+    float dist_sq{0.0f};
+    float t{1.0f};
+    float z_at_closest{0.0f};
+    Vec2 closest_pt{0.0f, 0.0f};
+};
+
+SegmentClosestResult closest_point_on_ball_segment(const BallState& ball, const Vec2& p) {
+    const Vec2 a{ball.prev_position.x, ball.prev_position.y};
+    const Vec2 b{ball.position.x, ball.position.y};
+    const Vec2 ab = b - a;
+    const float len_sq = ab.length_sq();
+    float t = 1.0f;
+    Vec2 closest = b;
+    if (len_sq > 1e-6f) {
+        t = std::clamp((p - a).dot(ab) / len_sq, 0.0f, 1.0f);
+        closest = a + ab * t;
+    }
+    const float z_closest = ball.prev_position.z + t * (ball.position.z - ball.prev_position.z);
+    return SegmentClosestResult{(p - closest).length_sq(), t, z_closest, closest};
+}
+
+void resolve_woodwork_collision(MatchState& state, std::vector<MatchEvent>& events) {
+    if (state.play_state != PlayState::OpenPlay || state.ball.owner_slot >= 0) {
+        return;
+    }
+    const Vec3& prev = state.ball.prev_position;
+    const Vec3& curr = state.ball.position;
+    if (fm::math::fabs(curr.x) < Pitch::HALF_LENGTH) {
+        return;
+    }
+
+    const float goal_x = (curr.x > 0.0f) ? Pitch::HALF_LENGTH : -Pitch::HALF_LENGTH;
+    const float sign_x = (goal_x > 0.0f) ? 1.0f : -1.0f;
+    if (prev.x * sign_x >= Pitch::HALF_LENGTH) {
+        return;
+    }
+
+    const float dx = curr.x - prev.x;
+    if (fm::math::fabs(dx) <= 1e-5f) {
+        return;
+    }
+
+    const float t = std::clamp((goal_x - prev.x) / dx, 0.0f, 1.0f);
+    const float y_cross = prev.y + t * (curr.y - prev.y);
+    const float z_cross = prev.z + t * (curr.z - prev.z);
+
+    constexpr float R_WOOD = 0.06f + 0.11f;
+    const bool hit_post = (fm::math::fabs(fm::math::fabs(y_cross) - Pitch::HALF_GOAL_WIDTH) <= R_WOOD) &&
+                          (z_cross >= 0.0f && z_cross <= Pitch::GOAL_HEIGHT + R_WOOD);
+    const bool hit_crossbar = (fm::math::fabs(z_cross - Pitch::GOAL_HEIGHT) <= R_WOOD) &&
+                              (fm::math::fabs(y_cross) <= Pitch::HALF_GOAL_WIDTH + R_WOOD);
+
+    if (!hit_post && !hit_crossbar) {
+        return;
+    }
+
+    state.ball.position.x = goal_x - sign_x * 0.20f;
+    state.ball.position.y = y_cross;
+    state.ball.position.z = std::max(0.0f, z_cross);
+    state.ball.prev_position = Vec3{goal_x, y_cross, state.ball.position.z};
+    state.ball.velocity.x = -state.ball.velocity.x * 0.62f;
+    if (state.ball.velocity.x * (-sign_x) < 2.0f) {
+        state.ball.velocity.x = -sign_x * 2.0f;
+    }
+    if (hit_post) {
+        const float post_y = (y_cross >= 0.0f) ? Pitch::HALF_GOAL_WIDTH : -Pitch::HALF_GOAL_WIDTH;
+        const float dy_off = y_cross - post_y;
+        state.ball.velocity.y = state.ball.velocity.y * 0.62f + dy_off * 14.0f + (state.rng.next_float() - 0.5f) * 2.5f;
+        state.ball.velocity.z *= 0.70f;
+    } else {
+        const float dz_off = z_cross - Pitch::GOAL_HEIGHT;
+        state.ball.velocity.z = state.ball.velocity.z * 0.55f + dz_off * 10.0f + (state.rng.next_float() - 0.5f) * 1.5f;
+        state.ball.velocity.y *= 0.80f;
+    }
+    state.ball.spin_rad_s = state.ball.spin_rad_s * 0.40f;
+
+    MatchEvent wood_evt{};
+    wood_evt.tick = state.tick;
+    wood_evt.type = EventType::WoodworkHit;
+    wood_evt.primary_slot = (state.shot_active && state.shot_shooter_slot >= 0)
+        ? state.shot_shooter_slot
+        : state.ball.last_touch_slot;
+    wood_evt.location = Vec2{goal_x, y_cross};
+    events.push_back(wood_evt);
+
+    state.shot_active = false;
+    state.open_play_pass_active = false;
 }
 
 MatchEvent make_tactical_event(const MatchState& state, uint8_t team_id, const TacticalConfig& tactics) {
@@ -188,12 +279,12 @@ void MatchSimulator::step_tick(MatchState& state) {
             // Goal net containment (net extends ~2.2m behind goal line)
             constexpr float NET_MAX_X = Pitch::HALF_LENGTH + 2.2f;
             constexpr float NET_MAX_Y = Pitch::HALF_GOAL_WIDTH - 0.15f;
-            if (std::abs(state.ball.position.x) > NET_MAX_X) {
+            if (fm::math::fabs(state.ball.position.x) > NET_MAX_X) {
                 state.ball.position.x = (state.ball.position.x > 0.0f) ? NET_MAX_X : -NET_MAX_X;
                 state.ball.velocity.x *= -0.15f;
                 state.ball.velocity.y *= 0.4f;
             }
-            if (std::abs(state.ball.position.y) > NET_MAX_Y) {
+            if (fm::math::fabs(state.ball.position.y) > NET_MAX_Y) {
                 state.ball.position.y = (state.ball.position.y > 0.0f) ? NET_MAX_Y : -NET_MAX_Y;
                 state.ball.velocity.y *= -0.15f;
             }
@@ -211,24 +302,74 @@ void MatchSimulator::step_tick(MatchState& state) {
         state.play_state == PlayState::Corner) {
 
         const Vec2 ball_2d{state.ball.position.x, state.ball.position.y};
+        int8_t short_option_slot = -1;
+        if (state.play_state == PlayState::ThrowIn || state.play_state == PlayState::Corner) {
+            const uint8_t rteam = (state.restart_team == 1) ? 1 : 0;
+            const int8_t start = (rteam == 0) ? 1 : 12;
+            const int8_t end = (rteam == 0) ? 10 : 21;
+            float best_d2 = 1e9f;
+            for (int8_t j = start; j <= end; ++j) {
+                if (j == state.restart_taker_slot) continue;
+                const float d2 = (state.players[static_cast<std::size_t>(j)].position - state.restart_spot).length_sq();
+                if (d2 < best_d2) {
+                    best_d2 = d2;
+                    short_option_slot = j;
+                }
+            }
+        }
+
         for (std::size_t i = 0; i < 22; ++i) {
             auto& p = state.players[i];
             if (static_cast<int8_t>(i) == state.restart_taker_slot) {
+                p.move_target = state.restart_spot;
                 step_player_with_bounds(p, state.restart_spot, Pitch::DT, false);
             } else {
                 const auto& tactics = (p.team_id == 0) ? state.home_tactics : state.away_tactics;
                 const float attack_dir = Pitch::attack_direction(p.team_id, state.half);
+                const bool is_restart_team = (static_cast<int8_t>(p.team_id) == state.restart_team);
                 Vec2 target = AI::compute_dynamic_anchor(
-                    tactics, p.slot_index, ball_2d,
-                    static_cast<int8_t>(p.team_id) == state.restart_team,
-                    attack_dir, p.role);
+                    tactics, p.slot_index, ball_2d, is_restart_team, attack_dir, p.role);
 
                 if (state.play_state == PlayState::Kickoff) {
                     if (target.x * attack_dir > -2.5f) {
                         target.x = -2.5f * attack_dir;
                     }
+                    if (!is_restart_team) {
+                        target = enforce_exclusion_zone(target, state.restart_spot, Pitch::CENTER_CIRCLE_RADIUS + 0.5f);
+                    }
+                } else if (state.play_state == PlayState::ThrowIn) {
+                    if (!is_restart_team) {
+                        target = enforce_exclusion_zone(target, state.restart_spot, 2.5f);
+                    } else {
+                        if (static_cast<int8_t>(i) == short_option_slot) {
+                            const float y_in = (state.restart_spot.y >= 0.0f)
+                                ? (Pitch::HALF_WIDTH - 3.8f)
+                                : (-Pitch::HALF_WIDTH + 3.8f);
+                            target = Vec2{
+                                std::clamp(state.restart_spot.x, -Pitch::HALF_LENGTH + 3.0f, Pitch::HALF_LENGTH - 3.0f),
+                                y_in
+                            };
+                        }
+                        target = enforce_exclusion_zone(target, state.restart_spot, 2.0f);
+                    }
+                } else {
+                    // Corner or GoalKick
+                    if (!is_restart_team) {
+                        target = enforce_exclusion_zone(target, state.restart_spot, Pitch::CENTER_CIRCLE_RADIUS + 0.5f);
+                    } else {
+                        if (state.play_state == PlayState::Corner && static_cast<int8_t>(i) == short_option_slot) {
+                            const float x_in = (state.restart_spot.x >= 0.0f)
+                                ? (Pitch::HALF_LENGTH - 4.0f)
+                                : (-Pitch::HALF_LENGTH + 4.0f);
+                            const float y_in = (state.restart_spot.y >= 0.0f)
+                                ? (Pitch::HALF_WIDTH - 4.0f)
+                                : (-Pitch::HALF_WIDTH + 4.0f);
+                            target = Vec2{x_in, y_in};
+                        }
+                        target = enforce_exclusion_zone(target, state.restart_spot, 3.5f);
+                    }
                 }
-                target = enforce_exclusion_zone(target, state.restart_spot, Pitch::CENTER_CIRCLE_RADIUS + 0.5f);
+                p.move_target = target;
                 step_player_with_bounds(p, target, Pitch::DT, false);
             }
         }
@@ -238,8 +379,8 @@ void MatchSimulator::step_tick(MatchState& state) {
     // =========================================================================
     // LAYER 2: TEAM PHASE CLASSIFICATION
     // =========================================================================
-    (void)AI::classify_phase(state, 0);
-    (void)AI::classify_phase(state, 1);
+    const AI::TeamPhase home_phase = AI::classify_phase(state, 0);
+    const AI::TeamPhase away_phase = AI::classify_phase(state, 1);
 
     // =========================================================================
     // LAYER 3: AGENT UTILITY AI & GOALKEEPER AI
@@ -256,7 +397,9 @@ void MatchSimulator::step_tick(MatchState& state) {
     // GK evaluates distribution immediately when holding the ball
     if ((state.ball.owner_slot == 0 || state.ball.owner_slot == 11) &&
         state.players[static_cast<std::size_t>(state.ball.owner_slot)].action_cooldown_ticks == 0) {
-        AI::evaluate_agent_utility(state, static_cast<uint8_t>(state.ball.owner_slot));
+        const uint8_t gk_slot = static_cast<uint8_t>(state.ball.owner_slot);
+        const AI::TeamPhase gk_phase = (gk_slot == 0) ? home_phase : away_phase;
+        AI::evaluate_agent_utility(state, gk_slot, gk_phase);
     }
 
     const Vec2 ball_2d{state.ball.position.x, state.ball.position.y};
@@ -283,7 +426,8 @@ void MatchSimulator::step_tick(MatchState& state) {
         const bool cadence_tick = ((state.tick + i) % 4 == 0);
 
         if (cadence_tick || owner_needs_decision || possession_interrupt || loose_near_interrupt) {
-            AI::evaluate_agent_utility(state, i);
+            const AI::TeamPhase phase = (p.team_id == 0) ? home_phase : away_phase;
+            AI::evaluate_agent_utility(state, i, phase);
         }
     }
 
@@ -300,48 +444,64 @@ void MatchSimulator::step_tick(MatchState& state) {
     // Step 3D ball physics (only moves ball when owner_slot < 0)
     BallPhysics::step(state.ball, Pitch::DT);
 
+    // Swept goalpost & crossbar rebound check
+    resolve_woodwork_collision(state, recent_events_);
+
     // Goalkeeper shot reaction & dive intercept (runs before next tick's goal-line evaluation)
     if (state.shot_active) {
         if (!AI::resolve_shot_intercept(state, 0, recent_events_)) {
             AI::resolve_shot_intercept(state, 11, recent_events_);
         }
-        // If ball still crossed goal line and was not saved, clamp inside net wait? No, Layer 1 handles actual goals,
-        // unless GK saved it above (which stops state.shot_active & redirects ball back into field).
         if (state.ball.velocity.length_sq() < 1.5f) {
             state.shot_active = false;
         }
     }
 
-    // Outfield defender shot blocking (for shots in flight past initial kick)
-    if (state.shot_active && state.ball.owner_slot == -1 && state.ball.position.z < 1.9f &&
+    // Swept outfield defender shot blocking (prevents fast shots tunneling through defenders)
+    if (state.shot_active && state.ball.owner_slot == -1 &&
         state.shot_shooter_slot >= 0 && state.shot_shooter_slot < 22) {
         const uint8_t shooter_team = state.players[static_cast<std::size_t>(state.shot_shooter_slot)].team_id;
-        const Vec2 b2{state.ball.position.x, state.ball.position.y};
         const int8_t opp_start = (shooter_team == 0) ? 12 : 1; // Outfield defenders only
-        for (int8_t d = opp_start; d < opp_start + 10; ++d) {
-            auto& def = state.players[static_cast<std::size_t>(d)];
-            if (def.action_cooldown_ticks > 0) continue;
-            if ((def.position - b2).length_sq() < 0.72f) { // ~0.85m block radius
-                const float block_dir_x = Pitch::attack_direction(def.team_id, state.half);
-                const float deflect_y = (state.rng.next_float() - 0.5f) * 8.0f;
-                state.ball.velocity = Vec3{block_dir_x * (4.0f + 3.0f * state.rng.next_float()), deflect_y, 1.4f};
-                state.ball.last_touch_slot = d;
-                state.ball.last_touch_team = static_cast<int8_t>(def.team_id);
-                state.ball.claim_lock_ticks = 2;
-                state.shot_active = false;
-                state.pass_target_slot = -1;
-                state.possession_change_tick = state.tick;
-                def.action_cooldown_ticks = 4;
+        int8_t best_blocker = -1;
+        SegmentClosestResult best_seg{};
+        best_seg.t = 2.0f;
 
-                MatchEvent block_evt{};
-                block_evt.tick = state.tick;
-                block_evt.type = EventType::TackleWon;
-                block_evt.primary_slot = d;
-                block_evt.secondary_slot = state.shot_shooter_slot;
-                block_evt.location = def.position;
-                recent_events_.push_back(block_evt);
-                break;
+        for (int8_t d = opp_start; d < opp_start + 10; ++d) {
+            const auto& def = state.players[static_cast<std::size_t>(d)];
+            if (def.action_cooldown_ticks > 0) continue;
+            const auto seg = closest_point_on_ball_segment(state.ball, def.position);
+            if (seg.z_at_closest < 0.0f || seg.z_at_closest >= 1.85f) continue;
+            const float block_r = 0.55f + 0.20f * def.attrs.norm(def.attrs.tackling);
+            if (seg.dist_sq <= block_r * block_r && seg.t < best_seg.t) {
+                best_seg = seg;
+                best_blocker = d;
             }
+        }
+
+        if (best_blocker >= 0) {
+            auto& def = state.players[static_cast<std::size_t>(best_blocker)];
+            const float block_dir_x = Pitch::attack_direction(def.team_id, state.half);
+            const float deflect_y = (state.rng.next_float() - 0.5f) * 8.0f;
+            state.ball.position = Vec3{best_seg.closest_pt.x, best_seg.closest_pt.y, std::max(0.0f, best_seg.z_at_closest)};
+            state.ball.prev_position = state.ball.position;
+            state.ball.velocity = Vec3{block_dir_x * (4.0f + 3.0f * state.rng.next_float()), deflect_y, 1.4f};
+            state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
+            state.ball.last_touch_slot = best_blocker;
+            state.ball.last_touch_team = static_cast<int8_t>(def.team_id);
+            state.ball.claim_lock_ticks = 2;
+            state.shot_active = false;
+            state.open_play_pass_active = false;
+            state.pass_target_slot = -1;
+            state.possession_change_tick = state.tick;
+            def.action_cooldown_ticks = 4;
+
+            MatchEvent block_evt{};
+            block_evt.tick = state.tick;
+            block_evt.type = EventType::ShotBlocked;
+            block_evt.primary_slot = best_blocker;
+            block_evt.secondary_slot = state.shot_shooter_slot;
+            block_evt.location = def.position;
+            recent_events_.push_back(block_evt);
         }
     }
 
@@ -350,8 +510,9 @@ void MatchSimulator::step_tick(MatchState& state) {
         auto& p = state.players[i];
         const bool is_carrier = (state.ball.owner_slot == static_cast<int8_t>(i));
         const ActionType prev_action = p.current_action;
+        const float team_tempo = (p.team_id == 0) ? state.home_tactics.tempo : state.away_tactics.tempo;
         step_player_with_bounds(p, p.move_target, Pitch::DT, is_carrier);
-        update_stamina(p, Pitch::DT);
+        update_stamina(p, Pitch::DT, team_tempo);
 
         if (is_carrier && prev_action == ActionType::Dribble && (state.tick % 20 == 0)) {
             MatchEvent dribble_evt{};
@@ -372,22 +533,28 @@ void MatchSimulator::step_tick(MatchState& state) {
             auto& def = state.players[static_cast<std::size_t>(o)];
             if (def.action_cooldown_ticks > 0) continue;
             if ((def.position - carrier.position).length() < 1.2f) {
+                const float shield_mod = (carrier.current_action == ActionType::Shield) ? -0.18f : 0.0f;
                 const float p_success = std::clamp(
-                    0.50f + 0.92f * def.attrs.norm(def.attrs.tackling) - 0.86f * carrier.attrs.norm(carrier.attrs.dribbling),
-                    0.06f, 0.94f);
+                    0.50f + 0.45f * def.attrs.norm(def.attrs.tackling)
+                          - 0.40f * carrier.attrs.norm(carrier.attrs.dribbling)
+                          + shield_mod,
+                    0.10f, 0.90f);
 
                 if (state.rng.next_float() < p_success) {
-                    Vec2 deflect_dir = Vec2{std::cos(def.facing_rad), std::sin(def.facing_rad)};
+                    Vec2 deflect_dir = Vec2{fm::math::cos(def.facing_rad), fm::math::sin(def.facing_rad)};
                     if (deflect_dir.length_sq() < 0.01f) {
                         deflect_dir = Vec2{Pitch::attack_direction(def.team_id, state.half), 0.0f};
                     }
                     const float impulse = 4.0f + 3.0f * state.rng.next_float();
                     state.ball.owner_slot = -1;
                     state.ball.velocity = Vec3{deflect_dir.x * impulse, deflect_dir.y * impulse, 0.7f};
+                    state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
+                    state.ball.prev_position = state.ball.position;
                     state.ball.claim_lock_ticks = 3;
                     state.ball.last_touch_slot = o;
                     state.ball.last_touch_team = static_cast<int8_t>(def.team_id);
                     state.shot_active = false;
+                    state.open_play_pass_active = false;
                     state.possession_change_tick = state.tick;
 
                     carrier.action_cooldown_ticks = 10; // 0.5s stun
@@ -409,42 +576,60 @@ void MatchSimulator::step_tick(MatchState& state) {
         }
     }
 
-    // Loose Ball Claim & Pass Completion / Interception
-    if (state.ball.owner_slot == -1 && state.ball.claim_lock_ticks == 0 && state.ball.position.z < 1.8f) {
-        const Vec2 b2{state.ball.position.x, state.ball.position.y};
+    // Swept Loose Ball Claim & Pass Completion / Interception
+    if (state.ball.owner_slot == -1 && std::min(state.ball.prev_position.z, state.ball.position.z) < 1.85f) {
+        const float ball_speed = state.ball.velocity.length();
         int8_t claimer = -1;
+        float best_t = 2.0f;
         float best_dist_sq = 1e9f;
 
         for (std::size_t i = 0; i < 22; ++i) {
             const auto& p = state.players[i];
             if (p.action_cooldown_ticks > 0) continue;
 
-            const bool gk_in_box = (p.role == RoleId::Goalkeeper) && Pitch::is_in_own_penalty_area(b2, p.team_id, state.half);
             const bool is_intercept_attempt = (state.ball.last_touch_team >= 0 &&
                                                state.ball.last_touch_team != static_cast<int8_t>(p.team_id));
+            if (state.shot_active && is_intercept_attempt && p.role == RoleId::Goalkeeper) {
+                continue; // Live opponent shots are handled strictly by resolve_shot_intercept
+            }
+            if (state.ball.claim_lock_ticks > 0 && !(is_intercept_attempt && state.open_play_pass_active)) {
+                continue;
+            }
+
+            const auto seg = closest_point_on_ball_segment(state.ball, p.position);
+            if (seg.z_at_closest < 0.0f || seg.z_at_closest >= 1.80f) continue;
+
+            const bool gk_in_box = (p.role == RoleId::Goalkeeper) &&
+                                   Pitch::is_in_own_penalty_area(seg.closest_pt, p.team_id, state.half);
             const bool is_intended_receiver = (!state.shot_active &&
                                                state.pass_target_slot == static_cast<int8_t>(i) &&
                                                state.ball.last_touch_team == static_cast<int8_t>(p.team_id));
+
             float control_radius = is_intended_receiver
-                ? (1.20f + 0.42f * p.attrs.norm(p.attrs.dribbling))
-                : (0.98f + 0.34f * p.attrs.norm(p.attrs.dribbling));
+                ? (0.90f + 0.25f * p.attrs.norm(p.attrs.dribbling))
+                : (0.85f + 0.20f * p.attrs.norm(p.attrs.dribbling));
             if (gk_in_box) {
                 control_radius = 1.25f;
             } else if (is_intercept_attempt) {
-                if (state.ball.position.z > 1.40f) continue;
-                control_radius = 0.20f + 0.52f * p.attrs.norm(p.attrs.tackling);
+                if (seg.z_at_closest > 1.40f) continue;
+                const float base_r = 0.60f + 0.35f * p.attrs.norm(p.attrs.tackling);
+                const float speed_scale = 1.0f - std::clamp((ball_speed - 18.0f) / 40.0f, 0.0f, 0.25f);
+                control_radius = base_r * speed_scale;
             }
 
-            const float d2 = (p.position - b2).length_sq();
-            if (d2 < control_radius * control_radius && d2 < best_dist_sq) {
-                best_dist_sq = d2;
-                claimer = static_cast<int8_t>(i);
+            if (seg.dist_sq < control_radius * control_radius) {
+                if (seg.t < best_t - 0.02f || (fm::math::fabs(seg.t - best_t) <= 0.02f && seg.dist_sq < best_dist_sq)) {
+                    best_t = seg.t;
+                    best_dist_sq = seg.dist_sq;
+                    claimer = static_cast<int8_t>(i);
+                }
             }
         }
 
         if (claimer >= 0) {
             auto& p = state.players[static_cast<std::size_t>(claimer)];
-            if (state.ball.last_touch_team == static_cast<int8_t>(p.team_id) &&
+            if (state.open_play_pass_active &&
+                state.ball.last_touch_team == static_cast<int8_t>(p.team_id) &&
                 state.ball.last_touch_slot >= 0 &&
                 state.ball.last_touch_slot != claimer) {
                 MatchEvent comp_evt{};
@@ -470,12 +655,15 @@ void MatchSimulator::step_tick(MatchState& state) {
             state.ball.last_touch_slot = claimer;
             state.ball.last_touch_team = static_cast<int8_t>(p.team_id);
             state.ball.velocity = Vec3{0.0f, 0.0f, 0.0f};
+            state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
             state.ball.position.z = 0.0f;
+            state.ball.prev_position = state.ball.position;
             state.shot_active = false;
+            state.open_play_pass_active = false;
             state.pass_target_slot = -1;
             state.stuck_ball_ticks = 0;
 
-            // Natural first touch: if not under immediate press, carry briefly before next decision
+            // Natural first touch: tempo governs whether carrier takes a carry touch or distributes quickly
             if (p.role != RoleId::Goalkeeper) {
                 const float adir = Pitch::attack_direction(p.team_id, state.half);
                 const int8_t opp_start = (p.team_id == 0) ? 11 : 0;
@@ -484,10 +672,13 @@ void MatchSimulator::step_tick(MatchState& state) {
                     const float od2 = (state.players[static_cast<std::size_t>(o)].position - p.position).length_sq();
                     if (od2 < min_opp_sq) min_opp_sq = od2;
                 }
-                if (min_opp_sq > 6.25f) {
+                const auto& claimer_tactics = (p.team_id == 0) ? state.home_tactics : state.away_tactics;
+                const float auto_carry_clear_sq = 6.25f + 4.0f * claimer_tactics.tempo;
+                if (claimer_tactics.tempo <= 0.78f && min_opp_sq > auto_carry_clear_sq) {
+                    const float carry_dist = std::max(1.5f, 5.0f - 3.0f * claimer_tactics.tempo);
                     p.current_action = ActionType::Dribble;
                     p.move_target = Vec2{
-                        std::clamp(p.position.x + adir * 4.0f, -Pitch::HALF_LENGTH + 2.5f, Pitch::HALF_LENGTH - 2.5f),
+                        std::clamp(p.position.x + adir * carry_dist, -Pitch::HALF_LENGTH + 2.5f, Pitch::HALF_LENGTH - 2.5f),
                         p.position.y
                     };
                 }
@@ -521,6 +712,8 @@ void MatchSimulator::step_tick(MatchState& state) {
                     state.ball.owner_slot = nearest;
                     state.ball.last_touch_slot = nearest;
                     state.ball.last_touch_team = static_cast<int8_t>(state.players[static_cast<std::size_t>(nearest)].team_id);
+                    state.open_play_pass_active = false;
+                    state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
                     state.stuck_ball_ticks = 0;
                 }
             }
@@ -774,7 +967,7 @@ void MatchSimulator::run_sandbox_demo(MatchState& state, MatchRecording& recordi
         p.attrs.decisions = 12;
 
         const auto& orb = orbits[i];
-        p.position = orb.center + Vec2{orb.radius * std::cos(orb.phase), orb.radius * std::sin(orb.phase)};
+        p.position = orb.center + Vec2{orb.radius * fm::math::cos(orb.phase), orb.radius * fm::math::sin(orb.phase)};
         p.velocity = Vec2{0.0f, 0.0f};
         p.facing_rad = orb.phase + 0.5f * PI;
         while (p.facing_rad > PI) p.facing_rad -= 2.0f * PI;
@@ -805,13 +998,13 @@ void MatchSimulator::run_sandbox_demo(MatchState& state, MatchRecording& recordi
             auto& p = state.players[i];
             const auto& orb = orbits[i];
             float angle = orb.phase + orb.speed * time_sec;
-            p.move_target = orb.center + Vec2{orb.radius * std::cos(angle), orb.radius * std::sin(angle)};
+            p.move_target = orb.center + Vec2{orb.radius * fm::math::cos(angle), orb.radius * fm::math::sin(angle)};
             PlayerKinematics::step(p, p.move_target, Pitch::DT);
             p.stamina_pct = std::max(0.70f, 1.0f - (0.15f * (static_cast<float>(t) / static_cast<float>(ticks))));
         }
 
-        recording.add_frame(FrameSnapshot::from_state(state), state);
         state.tick++;
+        recording.add_frame(FrameSnapshot::from_state(state), state);
     }
 }
 
