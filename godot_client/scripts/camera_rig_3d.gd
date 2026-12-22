@@ -20,6 +20,16 @@ var current_cam_pos: Vector3 = Vector3(0.0, 22.0, 38.0)
 var current_look_target: Vector3 = Vector3.ZERO
 var current_fov: float = 38.0
 
+# Goal celebration focus state
+const PLAY_STATE_GOAL_SCORED: int = 5
+var current_play_state: int = 1
+var celebration_active: bool = false
+var celebration_slot: int = -1
+var celebration_timer: float = 0.0
+var celebration_scorer_pos: Vector3 = Vector3.ZERO
+var is_playback_playing: bool = true
+var current_playback_speed: float = 1.0
+
 # Free Orbit state
 var orbit_target: Vector3 = Vector3.ZERO
 var orbit_yaw: float = 0.0
@@ -51,10 +61,49 @@ func set_tracking_targets(ball_pos_3d: Vector3, action_centroid_3d: Vector3) -> 
 	elif target_ball_pos.x < -12.0:
 		behind_goal_side = -1
 
+func update_celebration_context(
+	play_state: int,
+	scorer_pos_3d: Vector3,
+	has_scorer_pos: bool,
+	is_playing: bool,
+	playback_speed: float
+) -> void:
+	current_play_state = play_state
+	is_playback_playing = is_playing
+	current_playback_speed = playback_speed
+	if has_scorer_pos:
+		celebration_scorer_pos = scorer_pos_3d
+	if celebration_active and (play_state != PLAY_STATE_GOAL_SCORED or playback_speed > 4.0):
+		cancel_celebration()
+
+func trigger_goal_celebration(scorer_slot: int, duration_sec: float = 2.0) -> void:
+	if current_play_state != PLAY_STATE_GOAL_SCORED:
+		return
+	if current_playback_speed > 4.0:
+		return
+	if current_mode != CameraMode.BROADCAST and current_mode != CameraMode.BEHIND_GOAL:
+		return
+	celebration_active = true
+	celebration_slot = scorer_slot
+	celebration_timer = maxf(0.1, duration_sec)
+	celebration_scorer_pos = target_ball_pos
+
+func cancel_celebration() -> void:
+	celebration_active = false
+	celebration_slot = -1
+	celebration_timer = 0.0
+
+func is_celebrating() -> bool:
+	return celebration_active
+
+func get_celebration_slot() -> int:
+	return celebration_slot
+
 func set_mode(mode: CameraMode, should_snap: bool = true) -> void:
 	var prev_mode := current_mode
 	current_mode = mode
 	is_orbit_dragging = false
+	cancel_celebration()
 
 	if not camera:
 		return
@@ -87,6 +136,7 @@ func set_mode(mode: CameraMode, should_snap: bool = true) -> void:
 		snap_to_target()
 
 func snap_to_target() -> void:
+	cancel_celebration()
 	if not camera or current_mode == CameraMode.CLASSIC_2D:
 		return
 	var desired := _compute_desired_camera()
@@ -98,6 +148,14 @@ func snap_to_target() -> void:
 func _process(delta: float) -> void:
 	if not camera or current_mode == CameraMode.CLASSIC_2D:
 		return
+
+	if celebration_active:
+		if current_play_state != PLAY_STATE_GOAL_SCORED or current_playback_speed > 4.0:
+			cancel_celebration()
+		elif is_playback_playing:
+			celebration_timer = maxf(0.0, celebration_timer - delta)
+			if celebration_timer <= 0.0:
+				cancel_celebration()
 
 	if current_mode == CameraMode.FREE_ORBIT:
 		_process_orbit_pan(delta)
@@ -161,6 +219,18 @@ func _process_orbit_pan(delta: float) -> void:
 func _compute_desired_camera() -> Dictionary:
 	match current_mode:
 		CameraMode.BROADCAST:
+			if celebration_active:
+				var c_focus := Vector3(
+					clampf(celebration_scorer_pos.x, -51.5, 51.5),
+					1.35,
+					clampf(celebration_scorer_pos.z, -33.0, 33.0)
+				)
+				var c_pos := Vector3(
+					clampf(celebration_scorer_pos.x * 0.90, -44.0, 44.0),
+					8.5,
+					clampf(celebration_scorer_pos.z + 20.0, 14.0, 36.5)
+				)
+				return {"pos": c_pos, "look": c_focus, "fov": 28.0}
 			var focus: Vector3 = target_ball_pos * 0.75 + target_action_centroid * 0.25
 			var pos := Vector3(clampf(focus.x * 0.85, -32.0, 32.0), 22.0, 38.0)
 			var look := Vector3(clampf(focus.x, -46.0, 46.0), 0.5, clampf(focus.z * 0.8, -24.0, 24.0))
@@ -180,6 +250,13 @@ func _compute_desired_camera() -> Dictionary:
 		CameraMode.BEHIND_GOAL:
 			var side_f := float(behind_goal_side)
 			var pos := Vector3(side_f * 60.0, 6.5, 0.0)
+			if celebration_active:
+				var c_look := Vector3(
+					clampf(celebration_scorer_pos.x, -51.5, 51.5),
+					1.3,
+					clampf(celebration_scorer_pos.z, -33.0, 33.0)
+				)
+				return {"pos": pos, "look": c_look, "fov": 30.0}
 			var look_x := minf(target_ball_pos.x, 49.0) if behind_goal_side > 0 else maxf(target_ball_pos.x, -49.0)
 			var look := Vector3(
 				look_x,

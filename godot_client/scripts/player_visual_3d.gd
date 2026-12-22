@@ -136,6 +136,10 @@ func setup_player(p_slot_index: int) -> void:
 	_setup_visual_rig()
 	_apply_kit_uniforms()
 
+func set_label_visible(p_visible: bool) -> void:
+	if number_label:
+		number_label.visible = p_visible
+
 func _ensure_shared_assets() -> void:
 	if _cache_initialized:
 		return

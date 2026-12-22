@@ -30,6 +30,8 @@ const CamRigScript = preload("res://scripts/camera_rig_3d.gd")
 @onready var cam_goal_btn: Button = $UI/TopBar/ViewButtons/CamGoalBtn
 @onready var cam_orbit_btn: Button = $UI/TopBar/ViewButtons/CamOrbitBtn
 @onready var cam_2d_btn: Button = $UI/TopBar/ViewButtons/Cam2DBtn
+@onready var labels_btn: Button = $UI/TopBar/ViewButtons/LabelsBtn
+@onready var lighting_btn: Button = $UI/TopBar/ViewButtons/LightingBtn
 @onready var orbit_hint_label: Label = $UI/OrbitHintLabel
 
 @onready var team_option: OptionButton = $UI/TacticalPanel/Margin/VBox/TeamRow/TeamOption
@@ -49,7 +51,7 @@ var view_buttons: Array[Button] = []
 
 func _ready() -> void:
 	print("==================================================")
-	print("Football Manager 3D & 2D Match Viewer (Stage 4.5B)")
+	print("Football Manager 3D & 2D Match Viewer (Stage 4.5C)")
 	print("==================================================")
 
 	view_buttons = [
@@ -105,6 +107,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				playback.set_view_mode(CamRigScript.CameraMode.CLASSIC_2D)
 			KEY_V:
 				playback.cycle_view_mode()
+			KEY_L:
+				_on_labels_toggled()
+			KEY_N:
+				_on_lighting_toggled()
 
 func _connect_playback_signals() -> void:
 	playback.match_loaded.connect(_on_match_loaded)
@@ -155,6 +161,11 @@ func _connect_ui_controls() -> void:
 		if btn:
 			btn.pressed.connect(func(): playback.set_view_mode(mode_idx))
 
+	if labels_btn:
+		labels_btn.pressed.connect(_on_labels_toggled)
+	if lighting_btn:
+		lighting_btn.pressed.connect(_on_lighting_toggled)
+
 func _on_match_loaded(_seed: int, total_ticks: int, meta: Dictionary) -> void:
 	if scrub_slider:
 		scrub_slider.min_value = 0
@@ -192,6 +203,17 @@ func _on_view_mode_changed(mode: int) -> void:
 	if orbit_hint_label:
 		orbit_hint_label.visible = (mode == CamRigScript.CameraMode.FREE_ORBIT)
 	_update_status_banner()
+
+func _on_labels_toggled() -> void:
+	var visible_now := playback.toggle_3d_labels()
+	if labels_btn:
+		labels_btn.set_pressed_no_signal(visible_now)
+
+func _on_lighting_toggled() -> void:
+	var evening_now := playback.toggle_lighting_mode()
+	if lighting_btn:
+		lighting_btn.set_pressed_no_signal(evening_now)
+		lighting_btn.text = "N Day" if evening_now else "N Eve"
 
 func _on_step_back_pressed() -> void:
 	playback.step_back()

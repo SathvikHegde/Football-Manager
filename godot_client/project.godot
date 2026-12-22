@@ -21,3 +21,10 @@ window/stretch/aspect="expand"
 
 renderer/rendering_method="forward_plus"
 
+[shader_globals]
+
+crowd_excitement={
+"type": "float",
+"value": 0.0
+}
+

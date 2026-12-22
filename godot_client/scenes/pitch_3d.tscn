@@ -1,10 +1,11 @@
-[gd_scene load_steps=32 format=3]
+[gd_scene load_steps=33 format=3]
 
 [ext_resource type="Script" path="res://scripts/pitch_renderer_3d.gd" id="1_pitch3d"]
 [ext_resource type="Shader" path="res://shaders/pitch_surface.gdshader" id="2_pitch_shader"]
 [ext_resource type="Shader" path="res://shaders/goal_net.gdshader" id="3_net_shader"]
 [ext_resource type="Script" path="res://scripts/camera_rig_3d.gd" id="4_cam_rig"]
 [ext_resource type="Script" path="res://scripts/animation_director.gd" id="5_anim_dir"]
+[ext_resource type="Script" path="res://scripts/stadium_builder_3d.gd" id="6_stadium"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1"]
 sky_top_color = Color(0.22, 0.48, 0.78, 1)
@@ -28,7 +29,7 @@ roughness = 0.95
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_surround"]
 material = SubResource("StandardMaterial3D_surround")
-size = Vector2(240, 180)
+size = Vector2(320, 240)
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_pitch"]
 shader = ExtResource("2_pitch_shader")
@@ -171,11 +172,13 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
 void fragment() {
 	vec2 centered = UV * 2.0 - 1.0;
 	float r = length(centered);
-	float d = abs(r - 0.78);
+	float pulse = 0.78 + 0.05 * sin(TIME * 4.5);
+	float d = abs(r - pulse);
 	float aa = max(fwidth(d), 0.02);
-	float ring = 1.0 - smoothstep(0.09 - aa, 0.09 + aa, d);
-	ALBEDO = vec3(1.0, 0.75, 0.12);
-	ALPHA = ring * 0.9;
+	float ring = 1.0 - smoothstep(0.085 - aa, 0.085 + aa, d);
+	float glow = (1.0 - smoothstep(0.0, 0.28, d)) * 0.35;
+	ALBEDO = vec3(1.0, 0.78, 0.16);
+	ALPHA = clamp(ring * 0.92 + glow * (0.7 + 0.3 * sin(TIME * 4.5)), 0.0, 1.0);
 }
 "
 
@@ -198,7 +201,9 @@ light_color = Color(1, 0.98, 0.94, 1)
 light_energy = 1.25
 shadow_enabled = true
 shadow_bias = 0.05
+shadow_blur = 1.5
 directional_shadow_mode = 2
+directional_shadow_blend_splits = true
 directional_shadow_max_distance = 160.0
 
 [node name="SurroundGround" type="MeshInstance3D" parent="."]
@@ -365,6 +370,16 @@ visible = false
 cast_shadow = 0
 mesh = SubResource("PlaneMesh_carrier_ring")
 
+[node name="BallCarrierLabel" type="Label3D" parent="BallCarrierRing"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.72, 0)
+billboard = 1
+text = "HOME #1"
+font_size = 28
+outline_size = 8
+pixel_size = 0.011
+modulate = Color(1, 0.86, 0.25, 0.96)
+outline_modulate = Color(0, 0, 0, 0.92)
+
 [node name="CameraRig3D" type="Node3D" parent="."]
 script = ExtResource("4_cam_rig")
 
@@ -376,3 +391,6 @@ far = 400.0
 
 [node name="AnimationDirector" type="Node" parent="."]
 script = ExtResource("5_anim_dir")
+
+[node name="StadiumRoot" type="Node3D" parent="."]
+script = ExtResource("6_stadium")

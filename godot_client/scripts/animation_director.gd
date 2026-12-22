@@ -1,6 +1,9 @@
 extends Node
 class_name AnimationDirector
 
+signal crowd_excitement_pulsed(intensity: float, duration_sec: float)
+signal goal_celebration_triggered(scorer_slot: int, duration_sec: float)
+
 const FLOATS_PER_EVENT: int = 6
 
 # Exact enum mapping matching core/include/fm/model/match_event.hpp
@@ -33,28 +36,39 @@ const TACKLE_LEAD_TICKS: int = 4
 const SAVE_LEAD_TICKS: int = 5
 const GOAL_CELEBRATE_DELAY_TICKS: int = 2
 const CELEBRATION_RADIUS_M: float = 15.0
+const GOAL_CROWD_DURATION_SEC: float = 3.2
+const GOAL_CAM_DURATION_SEC: float = 2.0
 
 var triggers: Array[Dictionary] = []
+var atmosphere_triggers: Array[Dictionary] = []
 var next_event_index: int = 0
+var next_atmosphere_index: int = 0
 var last_processed_tick: int = -1
 
 func clear() -> void:
 	triggers.clear()
+	atmosphere_triggers.clear()
 	next_event_index = 0
+	next_atmosphere_index = 0
 	last_processed_tick = -1
 
 func reset_cursor(target_tick: int = 0) -> void:
 	last_processed_tick = target_tick
-	next_event_index = _binary_search_trigger_index(target_tick)
+	next_event_index = _binary_search_trigger_index(triggers, target_tick)
+	next_atmosphere_index = _binary_search_trigger_index(atmosphere_triggers, target_tick)
 
 func get_trigger_count() -> int:
 	return triggers.size()
+
+func get_atmosphere_trigger_count() -> int:
+	return atmosphere_triggers.size()
 
 static func _event_tick_to_frame_index(evt_tick: int) -> int:
 	return maxi(0, evt_tick - 1)
 
 func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 	triggers.clear()
+	atmosphere_triggers.clear()
 	var event_count: int = packed.size() / FLOATS_PER_EVENT
 	for i in range(event_count):
 		var base := i * FLOATS_PER_EVENT
@@ -86,6 +100,38 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"action": &"Celebrate",
 					"essential": true,
 				})
+			atmosphere_triggers.append({
+				"trigger_tick": evt_frame,
+				"event_tick": evt_tick,
+				"event_type": evt_type,
+				"slot": celebrate_slot,
+				"crowd_intensity": 1.0,
+				"crowd_duration": GOAL_CROWD_DURATION_SEC,
+				"celebrate_cam": true,
+			})
+			continue
+
+		if evt_type == EVT_SHOT_ON_TARGET:
+			atmosphere_triggers.append({
+				"trigger_tick": evt_frame,
+				"event_tick": evt_tick,
+				"event_type": evt_type,
+				"slot": primary_slot,
+				"crowd_intensity": 0.62,
+				"crowd_duration": 1.4,
+				"celebrate_cam": false,
+			})
+			continue
+		elif evt_type == EVT_WOODWORK_HIT:
+			atmosphere_triggers.append({
+				"trigger_tick": evt_frame,
+				"event_tick": evt_tick,
+				"event_type": evt_type,
+				"slot": primary_slot,
+				"crowd_intensity": 0.80,
+				"crowd_duration": 1.8,
+				"celebrate_cam": false,
+			})
 			continue
 
 		if primary_slot < 0 or primary_slot >= 22:
@@ -132,6 +178,15 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"action": &"Shoot",
 					"essential": true,
 				})
+				atmosphere_triggers.append({
+					"trigger_tick": evt_frame,
+					"event_tick": evt_tick,
+					"event_type": evt_type,
+					"slot": primary_slot,
+					"crowd_intensity": 0.38,
+					"crowd_duration": 0.9,
+					"celebrate_cam": false,
+				})
 			EVT_TACKLE_WON:
 				triggers.append({
 					"trigger_tick": maxi(0, evt_frame - TACKLE_LEAD_TICKS),
@@ -153,12 +208,22 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"action": dive_action,
 					"essential": true,
 				})
+				atmosphere_triggers.append({
+					"trigger_tick": evt_frame,
+					"event_tick": evt_tick,
+					"event_type": evt_type,
+					"slot": primary_slot,
+					"crowd_intensity": 0.78,
+					"crowd_duration": 1.8,
+					"celebrate_cam": false,
+				})
 
-	triggers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+	var sort_fn := func(a: Dictionary, b: Dictionary) -> bool:
 		if int(a["trigger_tick"]) != int(b["trigger_tick"]):
 			return int(a["trigger_tick"]) < int(b["trigger_tick"])
 		return int(a["event_tick"]) < int(b["event_tick"])
-	)
+	triggers.sort_custom(sort_fn)
+	atmosphere_triggers.sort_custom(sort_fn)
 	reset_cursor(0)
 
 func _resolve_own_goal_celebration_slot(bridge: Node, evt_frame: int, home_scored: bool, goal_loc: Vector2) -> int:
@@ -214,7 +279,8 @@ func process_tick(
 		for p in player_nodes:
 			if p and p.has_method("clear_one_shots"):
 				p.clear_one_shots()
-		next_event_index = _binary_search_trigger_index(current_tick)
+		next_event_index = _binary_search_trigger_index(triggers, current_tick)
+		next_atmosphere_index = _binary_search_trigger_index(atmosphere_triggers, current_tick)
 		last_processed_tick = current_tick
 		return
 
@@ -241,6 +307,22 @@ func process_tick(
 			if action == &"Celebrate" and p_node is Node3D:
 				_trigger_nearby_teammate_celebrations(slot, (p_node as Node3D).position, player_nodes)
 
+	while next_atmosphere_index < atmosphere_triggers.size():
+		var atrig: Dictionary = atmosphere_triggers[next_atmosphere_index]
+		var atrig_tick: int = int(atrig["trigger_tick"])
+		if atrig_tick > current_tick:
+			break
+		next_atmosphere_index += 1
+
+		if playback_speed > 4.0:
+			continue
+
+		var intensity: float = float(atrig["crowd_intensity"])
+		var duration: float = float(atrig["crowd_duration"])
+		emit_signal("crowd_excitement_pulsed", intensity, duration)
+		if bool(atrig["celebrate_cam"]):
+			emit_signal("goal_celebration_triggered", int(atrig["slot"]), GOAL_CAM_DURATION_SEC)
+
 	last_processed_tick = current_tick
 
 func _trigger_nearby_teammate_celebrations(scorer_slot: int, scorer_pos: Vector3, player_nodes: Array) -> void:
@@ -254,12 +336,12 @@ func _trigger_nearby_teammate_celebrations(scorer_slot: int, scorer_pos: Vector3
 			if mate.has_method("trigger_action"):
 				mate.trigger_action(&"Celebrate")
 
-func _binary_search_trigger_index(target_tick: int) -> int:
+func _binary_search_trigger_index(list: Array[Dictionary], target_tick: int) -> int:
 	var lo: int = 0
-	var hi: int = triggers.size()
+	var hi: int = list.size()
 	while lo < hi:
 		var mid := (lo + hi) >> 1
-		if int(triggers[mid]["trigger_tick"]) < target_tick:
+		if int(list[mid]["trigger_tick"]) < target_tick:
 			lo = mid + 1
 		else:
 			hi = mid

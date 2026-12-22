@@ -223,6 +223,16 @@ func cycle_view_mode() -> void:
 	var next_mode := (current_view_mode + 1) % 5
 	set_view_mode(next_mode)
 
+func toggle_3d_labels() -> bool:
+	if pitch_3d:
+		return pitch_3d.toggle_labels_visible()
+	return false
+
+func toggle_lighting_mode() -> bool:
+	if pitch_3d:
+		return pitch_3d.toggle_lighting_mode()
+	return false
+
 func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> void:
 	if total_frames <= 0 or not bridge:
 		return
@@ -282,6 +292,9 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 	var is_discontinuous := force_discontinuous or (last_dispatched_tick >= 0 and t_floor < last_dispatched_tick)
 	last_dispatched_tick = t_floor
 
+	var hud_state: Dictionary = bridge.get_tick_hud_state(t_floor)
+	var play_state_id: int = int(hud_state.get("play_state", 1))
+
 	if pitch_2d:
 		pitch_2d.update_frame_data(t_floor, ball_result, ball_owner, pos_arr, facing_arr, stamina_arr)
 
@@ -297,10 +310,10 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 			speed_arr,
 			playback_speed,
 			is_playing,
-			ball_teleported
+			ball_teleported,
+			play_state_id
 		)
 
-	var hud_state: Dictionary = bridge.get_tick_hud_state(t_floor)
 	if match_hud:
 		match_hud.update_hud(t_floor, hud_state)
 
