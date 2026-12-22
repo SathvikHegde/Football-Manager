@@ -34,6 +34,7 @@ A deterministic **C++20** 20 Hz football match simulation engine paired with a d
 | [SPEC.md](SPEC.md) | Completed | Core engine architecture, 4-layer AI model, 93-float wire contract & Stages 0–4 plan |
 | [SPEC_3D.md](SPEC_3D.md) | Completed | 3D coordinate parity, procedural shaders, camera rig, skinned rigs, look-ahead animation & stadium (4.5A–4.5C) |
 | [SPEC_REMEDIATION.md](SPEC_REMEDIATION.md) | Completed | Audit remediation roadmap (Phases R1–R4) and physical calibration guardrails |
+| [SPEC_ULTRA_GFX.md](SPEC_ULTRA_GFX.md) | Planned | Self-contained procedural graphics-maxxing blueprint (Stages 4.6A–4.6C, zero downloads) |
 | [PROGRESS.md](PROGRESS.md) | Living log | Stage-by-stage completion log, verified commands & calibration benchmarks |
 | [godot_client/assets/README_ASSETS.md](godot_client/assets/README_ASSETS.md) | Guide | Drop-in Mixamo/glTF character, animation clip & optional `stadium.glb` asset checklist |
 

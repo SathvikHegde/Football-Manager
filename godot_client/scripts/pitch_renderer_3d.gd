@@ -6,10 +6,16 @@ const PlayerVisScript = preload("res://scripts/player_visual_3d.gd")
 const CamRigScript = preload("res://scripts/camera_rig_3d.gd")
 const AnimDirectorScript = preload("res://scripts/animation_director.gd")
 const StadiumBuilderScript = preload("res://scripts/stadium_builder_3d.gd")
+const GraphicsSettingsScript = preload("res://scripts/graphics_settings_3d.gd")
+const WeatherControllerScript = preload("res://scripts/weather_lighting_controller.gd")
+const MatchFXScript = preload("res://scripts/match_fx_manager_3d.gd")
 const BALL_RADIUS: float = 0.11
 
 @onready var world_env: WorldEnvironment = $WorldEnvironment
 @onready var sun_light: DirectionalLight3D = $DirectionalLight3D
+@onready var pitch_surface: MeshInstance3D = $PitchSurface
+@onready var home_goal: Node3D = $Goals/HomeGoal
+@onready var away_goal: Node3D = $Goals/AwayGoal
 @onready var ball_root: Node3D = $BallRoot
 @onready var ball_mesh: MeshInstance3D = $BallRoot/BallMesh
 @onready var ball_shadow: MeshInstance3D = $BallRoot/BallShadow
@@ -19,7 +25,11 @@ const BALL_RADIUS: float = 0.11
 @onready var camera_rig: CamRigScript = $CameraRig3D
 @onready var animation_director: AnimDirectorScript = $AnimationDirector
 @onready var stadium: StadiumBuilderScript = $StadiumRoot
+@onready var weather_controller: WeatherControllerScript = $WeatherLightingController
+@onready var fx_manager: MatchFXScript = $MatchFXManager3D
 
+var graphics_settings: GraphicsSettingsScript = null
+var pitch_surface_mat: ShaderMaterial = null
 var player_nodes: Array[PlayerVisScript] = []
 var ball_shadow_mat: ShaderMaterial = null
 var prev_ball_xz: Vector3 = Vector3.ZERO
@@ -29,16 +39,42 @@ var is_evening_mode: bool = false
 var last_ball_owner: int = -2
 
 func _ready() -> void:
+	graphics_settings = GraphicsSettingsScript.new()
+	graphics_settings.load_prefs()
+	graphics_settings.apply_renderer_globals()
+
+	if pitch_surface and pitch_surface.get_active_material(0) is ShaderMaterial:
+		pitch_surface_mat = pitch_surface.get_active_material(0) as ShaderMaterial
+
 	_setup_players()
 	if ball_shadow and ball_shadow.get_active_material(0) is ShaderMaterial:
 		ball_shadow_mat = ball_shadow.get_active_material(0) as ShaderMaterial
+
+	if fx_manager:
+		fx_manager.setup(home_goal, away_goal)
+
+	if weather_controller:
+		weather_controller.setup(world_env, sun_light, stadium)
+		if not weather_controller.weather_changed.is_connected(_on_weather_changed):
+			weather_controller.weather_changed.connect(_on_weather_changed)
+
 	if animation_director:
 		if not animation_director.crowd_excitement_pulsed.is_connected(_on_crowd_excitement_pulsed):
 			animation_director.crowd_excitement_pulsed.connect(_on_crowd_excitement_pulsed)
 		if not animation_director.goal_celebration_triggered.is_connected(_on_goal_celebration_triggered):
 			animation_director.goal_celebration_triggered.connect(_on_goal_celebration_triggered)
+		if not animation_director.net_impact_triggered.is_connected(_on_net_impact_triggered):
+			animation_director.net_impact_triggered.connect(_on_net_impact_triggered)
+		if not animation_director.turf_burst_triggered.is_connected(_on_turf_burst_triggered):
+			animation_director.turf_burst_triggered.connect(_on_turf_burst_triggered)
+		if not animation_director.woodwork_hit_triggered.is_connected(_on_woodwork_hit_triggered):
+			animation_director.woodwork_hit_triggered.connect(_on_woodwork_hit_triggered)
+		if not animation_director.goal_pyro_triggered.is_connected(_on_goal_pyro_triggered):
+			animation_director.goal_pyro_triggered.connect(_on_goal_pyro_triggered)
+
 	set_labels_visible(labels_visible)
-	set_lighting_mode(is_evening_mode)
+	_apply_quality_to_subsystems()
+	set_weather_preset(WeatherControllerScript.WeatherPreset.CRISP_DAYLIGHT)
 
 func _on_crowd_excitement_pulsed(intensity: float, duration_sec: float) -> void:
 	if stadium:
@@ -47,6 +83,93 @@ func _on_crowd_excitement_pulsed(intensity: float, duration_sec: float) -> void:
 func _on_goal_celebration_triggered(scorer_slot: int, duration_sec: float) -> void:
 	if camera_rig:
 		camera_rig.trigger_goal_celebration(scorer_slot, duration_sec)
+
+func _on_net_impact_triggered(is_away_goal: bool, pos_3d: Vector3, dir_3d: Vector3, strength: float) -> void:
+	if fx_manager:
+		fx_manager.trigger_net_impact(is_away_goal, pos_3d, dir_3d, strength)
+
+func _on_turf_burst_triggered(pos_3d: Vector3, intensity: float) -> void:
+	if fx_manager:
+		fx_manager.trigger_turf_burst(pos_3d, intensity)
+
+func _on_woodwork_hit_triggered(pos_3d: Vector3) -> void:
+	if fx_manager:
+		fx_manager.trigger_woodwork_hit(pos_3d)
+	if camera_rig:
+		camera_rig.trigger_shake(0.14, 0.20)
+
+func _on_goal_pyro_triggered(is_away_goal: bool, is_home_scoring_team: bool) -> void:
+	if fx_manager:
+		fx_manager.trigger_goal_pyro(is_away_goal, is_home_scoring_team)
+	if camera_rig:
+		camera_rig.trigger_shake(0.10, 0.22)
+
+func _on_weather_changed(_preset: int, _preset_name: String, wetness: float) -> void:
+	if weather_controller:
+		is_evening_mode = weather_controller.is_night_preset()
+		if fx_manager:
+			fx_manager.set_weather_atmosphere(
+				weather_controller.is_rain_active(),
+				weather_controller.get_net_wind(),
+				weather_controller.get_net_sheen()
+			)
+	_update_contact_shadows(wetness)
+
+func _update_contact_shadows(wetness: float = 0.0) -> void:
+	var cfg := graphics_settings.get_config() if graphics_settings else {"contact_shadow_scale": 1.0}
+	var scale_q := float(cfg.get("contact_shadow_scale", 1.0))
+	var lighting_boost := 0.50
+	if weather_controller:
+		match weather_controller.get_preset():
+			WeatherControllerScript.WeatherPreset.OVERCAST:
+				lighting_boost = 0.64
+			WeatherControllerScript.WeatherPreset.FLOODLIT_NIGHT:
+				lighting_boost = 0.58
+			WeatherControllerScript.WeatherPreset.NIGHT_RAIN:
+				lighting_boost = 0.54
+			WeatherControllerScript.WeatherPreset.GOLDEN_HOUR:
+				lighting_boost = 0.50
+	var opacity := clampf((lighting_boost + wetness * 0.06) * scale_q, 0.22, 0.72)
+	for p_node in player_nodes:
+		if p_node:
+			p_node.set_contact_shadow_opacity(opacity)
+
+func _apply_quality_to_subsystems() -> void:
+	if not graphics_settings:
+		return
+	var cfg := graphics_settings.get_config()
+	if pitch_surface_mat:
+		pitch_surface_mat.set_shader_parameter("detail_level", int(cfg.get("turf_detail_level", 1)))
+	if fx_manager:
+		fx_manager.apply_quality_config(cfg)
+	if weather_controller:
+		weather_controller.apply_quality_config(cfg)
+	_update_contact_shadows(weather_controller.get_surface_wetness() if weather_controller else 0.0)
+
+func set_quality_preset(preset: int, persist: bool = true) -> int:
+	if not graphics_settings:
+		return GraphicsSettingsScript.QualityPreset.ULTRA
+	var applied := int(graphics_settings.set_preset(preset, persist))
+	_apply_quality_to_subsystems()
+	return applied
+
+func get_quality_preset() -> int:
+	return int(graphics_settings.get_preset()) if graphics_settings else GraphicsSettingsScript.QualityPreset.ULTRA
+
+func set_weather_preset(preset: int) -> void:
+	if weather_controller:
+		weather_controller.set_preset(preset)
+
+func cycle_weather_preset(step: int = 1) -> int:
+	if weather_controller:
+		return int(weather_controller.cycle_preset(step))
+	return 0
+
+func get_weather_preset() -> int:
+	return int(weather_controller.get_preset()) if weather_controller else 0
+
+func get_weather_short_label() -> String:
+	return weather_controller.get_short_label() if weather_controller else "N Day"
 
 func set_labels_visible(p_visible: bool) -> void:
 	labels_visible = p_visible
@@ -62,48 +185,13 @@ func toggle_labels_visible() -> bool:
 
 func set_lighting_mode(evening: bool) -> void:
 	is_evening_mode = evening
-	if world_env and world_env.environment:
-		var env := world_env.environment
-		env.tonemap_mode = Environment.TONE_MAPPER_ACES
-		if env.sky and env.sky.sky_material is ProceduralSkyMaterial:
-			var sky_mat := env.sky.sky_material as ProceduralSkyMaterial
-			if evening:
-				sky_mat.sky_top_color = Color(0.03, 0.06, 0.14)
-				sky_mat.sky_horizon_color = Color(0.11, 0.16, 0.28)
-				sky_mat.ground_bottom_color = Color(0.03, 0.04, 0.07)
-				sky_mat.ground_horizon_color = Color(0.07, 0.10, 0.16)
-			else:
-				sky_mat.sky_top_color = Color(0.22, 0.48, 0.78)
-				sky_mat.sky_horizon_color = Color(0.65, 0.77, 0.88)
-				sky_mat.ground_bottom_color = Color(0.11, 0.14, 0.16)
-				sky_mat.ground_horizon_color = Color(0.32, 0.38, 0.42)
-		if evening:
-			env.ambient_light_color = Color(0.40, 0.52, 0.76)
-			env.ambient_light_energy = 0.16
-			env.glow_enabled = true
-			env.glow_intensity = 0.62
-			env.glow_bloom = 0.20
-			env.glow_hdr_threshold = 1.1
-		else:
-			env.ambient_light_color = Color(0.92, 0.96, 1.0)
-			env.ambient_light_energy = 0.55
-			env.glow_enabled = false
-
-	if sun_light:
-		if evening:
-			sun_light.light_color = Color(0.72, 0.82, 1.0)
-			sun_light.light_energy = 0.30
-			sun_light.shadow_opacity = 0.48
-		else:
-			sun_light.light_color = Color(1.0, 0.98, 0.94)
-			sun_light.light_energy = 1.25
-			sun_light.shadow_opacity = 0.78
-
-	if stadium:
-		stadium.set_evening_mode(evening)
+	set_weather_preset(
+		WeatherControllerScript.WeatherPreset.FLOODLIT_NIGHT if evening
+		else WeatherControllerScript.WeatherPreset.CRISP_DAYLIGHT
+	)
 
 func toggle_lighting_mode() -> bool:
-	set_lighting_mode(not is_evening_mode)
+	cycle_weather_preset(1)
 	return is_evening_mode
 
 func _setup_players() -> void:
@@ -140,6 +228,8 @@ func reset_motion_state(target_tick: int = 0) -> void:
 		stadium.reset_crowd_excitement()
 	if camera_rig:
 		camera_rig.cancel_celebration()
+	if fx_manager:
+		fx_manager.reset_all(target_tick)
 
 func update_frame_data(
 	p_tick: int,
@@ -153,7 +243,8 @@ func update_frame_data(
 	p_playback_speed: float = 1.0,
 	p_is_playing: bool = true,
 	p_ball_teleported: bool = false,
-	p_play_state: int = 1
+	p_play_state: int = 1,
+	p_ball_speed: float = 0.0
 ) -> void:
 	var dt: float = clampf(get_process_delta_time(), 0.001, 0.1)
 	var ball_3d := Vector3(p_ball_pos.x, maxf(0.0, p_ball_pos.z) + BALL_RADIUS, -p_ball_pos.y)
@@ -233,6 +324,8 @@ func update_frame_data(
 			stadium.reset_crowd_excitement()
 		if camera_rig:
 			camera_rig.cancel_celebration()
+		if fx_manager:
+			fx_manager.reset_all(p_tick)
 
 	if camera_rig:
 		camera_rig.set_tracking_targets(ball_3d, centroid)
@@ -240,6 +333,22 @@ func update_frame_data(
 		var has_celeb_pos := (celeb_slot >= 0 and celeb_slot < player_nodes.size())
 		var celeb_pos := player_nodes[celeb_slot].position if has_celeb_pos else ball_3d
 		camera_rig.update_celebration_context(p_play_state, celeb_pos, has_celeb_pos, p_is_playing, p_playback_speed)
+
+	if fx_manager:
+		var active_cam := camera_rig.camera if camera_rig else null
+		var cam_look := camera_rig.current_look_target if camera_rig else ball_3d
+		fx_manager.update_ball_and_rain(
+			p_tick,
+			ball_3d,
+			p_ball_pos,
+			p_ball_speed,
+			p_playback_speed,
+			p_is_playing,
+			p_discontinuous,
+			p_ball_teleported,
+			active_cam,
+			cam_look
+		)
 
 	if animation_director:
 		animation_director.process_tick(

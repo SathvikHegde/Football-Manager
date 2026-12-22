@@ -37,6 +37,12 @@ var orbit_pitch: float = 0.56
 var orbit_distance: float = 42.0
 var is_orbit_dragging: bool = false
 
+# Damped micro camera shake state (woodwork / goal impacts)
+var shake_timer: float = 0.0
+var shake_duration: float = 0.20
+var shake_amplitude: float = 0.0
+var shake_phase: float = 0.0
+
 func _ready() -> void:
 	set_mode(CameraMode.BROADCAST, true)
 
@@ -93,6 +99,18 @@ func cancel_celebration() -> void:
 	celebration_slot = -1
 	celebration_timer = 0.0
 
+func trigger_shake(amplitude: float = 0.14, duration_sec: float = 0.20) -> void:
+	if current_mode != CameraMode.BROADCAST and current_mode != CameraMode.BEHIND_GOAL:
+		return
+	shake_amplitude = maxf(shake_amplitude, clampf(amplitude, 0.0, 0.18))
+	shake_duration = maxf(0.08, duration_sec)
+	shake_timer = shake_duration
+	shake_phase = 0.0
+
+func cancel_shake() -> void:
+	shake_timer = 0.0
+	shake_amplitude = 0.0
+
 func is_celebrating() -> bool:
 	return celebration_active
 
@@ -104,6 +122,7 @@ func set_mode(mode: CameraMode, should_snap: bool = true) -> void:
 	current_mode = mode
 	is_orbit_dragging = false
 	cancel_celebration()
+	cancel_shake()
 
 	if not camera:
 		return
@@ -137,6 +156,7 @@ func set_mode(mode: CameraMode, should_snap: bool = true) -> void:
 
 func snap_to_target() -> void:
 	cancel_celebration()
+	cancel_shake()
 	if not camera or current_mode == CameraMode.CLASSIC_2D:
 		return
 	var desired := _compute_desired_camera()
@@ -156,6 +176,12 @@ func _process(delta: float) -> void:
 			celebration_timer = maxf(0.0, celebration_timer - delta)
 			if celebration_timer <= 0.0:
 				cancel_celebration()
+
+	if shake_timer > 0.0:
+		shake_timer = maxf(0.0, shake_timer - delta)
+		shake_phase += delta * 58.0
+		if shake_timer <= 0.0:
+			shake_amplitude = 0.0
 
 	if current_mode == CameraMode.FREE_ORBIT:
 		_process_orbit_pan(delta)
@@ -277,7 +303,17 @@ func _compute_desired_camera() -> Dictionary:
 	return {"pos": Vector3(0.0, 22.0, 38.0), "look": Vector3.ZERO, "fov": 38.0}
 
 func _apply_camera_transform() -> void:
-	camera.global_position = current_cam_pos
+	var final_pos := current_cam_pos
+	var final_look := current_look_target
+	if shake_timer > 0.0 and (current_mode == CameraMode.BROADCAST or current_mode == CameraMode.BEHIND_GOAL):
+		var env := clampf(shake_timer / maxf(shake_duration, 0.01), 0.0, 1.0)
+		var amp := shake_amplitude * env * env
+		var sx := sin(shake_phase * 1.13) * amp
+		var sy := cos(shake_phase * 1.71) * amp * 0.72
+		var sz := sin(shake_phase * 0.87 + 1.3) * amp * 0.45
+		final_pos += Vector3(sx, sy, sz)
+		final_look += Vector3(sx * 0.35, sy * 0.35, 0.0)
+	camera.global_position = final_pos
 	camera.fov = current_fov
-	if current_cam_pos.distance_squared_to(current_look_target) > 0.001:
-		camera.look_at(current_look_target, Vector3.UP)
+	if final_pos.distance_squared_to(final_look) > 0.001:
+		camera.look_at(final_look, Vector3.UP)

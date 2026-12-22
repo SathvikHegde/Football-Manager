@@ -1,4 +1,4 @@
-[gd_scene load_steps=33 format=3]
+[gd_scene load_steps=35 format=3]
 
 [ext_resource type="Script" path="res://scripts/pitch_renderer_3d.gd" id="1_pitch3d"]
 [ext_resource type="Shader" path="res://shaders/pitch_surface.gdshader" id="2_pitch_shader"]
@@ -6,6 +6,9 @@
 [ext_resource type="Script" path="res://scripts/camera_rig_3d.gd" id="4_cam_rig"]
 [ext_resource type="Script" path="res://scripts/animation_director.gd" id="5_anim_dir"]
 [ext_resource type="Script" path="res://scripts/stadium_builder_3d.gd" id="6_stadium"]
+[ext_resource type="Shader" path="res://shaders/ball_pbr.gdshader" id="7_ball_shader"]
+[ext_resource type="Script" path="res://scripts/weather_lighting_controller.gd" id="8_weather"]
+[ext_resource type="Script" path="res://scripts/match_fx_manager_3d.gd" id="9_fx"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1"]
 sky_top_color = Color(0.22, 0.48, 0.78, 1)
@@ -19,9 +22,9 @@ sky_material = SubResource("ProceduralSkyMaterial_1")
 [sub_resource type="Environment" id="Environment_1"]
 background_mode = 2
 sky = SubResource("Sky_1")
-ambient_light_source = 3
-ambient_light_energy = 0.55
-tonemap_mode = 3
+ambient_light_source = 2
+ambient_light_energy = 0.48
+tonemap_mode = 4
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_surround"]
 albedo_color = Color(0.11, 0.13, 0.16, 1)
@@ -83,57 +86,23 @@ shader = ExtResource("3_net_shader")
 [sub_resource type="QuadMesh" id="QuadMesh_net_back"]
 material = SubResource("ShaderMaterial_net")
 size = Vector2(7.32, 2.44)
+subdivide_width = 24
+subdivide_depth = 10
 
 [sub_resource type="QuadMesh" id="QuadMesh_net_top"]
 material = SubResource("ShaderMaterial_net")
 size = Vector2(2, 7.32)
+subdivide_width = 8
+subdivide_depth = 24
 
 [sub_resource type="QuadMesh" id="QuadMesh_net_side"]
 material = SubResource("ShaderMaterial_net")
 size = Vector2(2, 2.44)
-
-[sub_resource type="Shader" id="Shader_ball"]
-code = "shader_type spatial;
-render_mode cull_back;
-
-varying vec3 v_local;
-
-void vertex() {
-	v_local = normalize(VERTEX);
-}
-
-void fragment() {
-	vec3 p = normalize(v_local);
-	float phi = 1.61803399;
-	float inv_len = inversesqrt(1.0 + phi * phi);
-	float a = inv_len;
-	float b = phi * inv_len;
-
-	float max_d = -1.0;
-	max_d = max(max_d, dot(p, vec3(0.0,  a,  b)));
-	max_d = max(max_d, dot(p, vec3(0.0, -a,  b)));
-	max_d = max(max_d, dot(p, vec3(0.0,  a, -b)));
-	max_d = max(max_d, dot(p, vec3(0.0, -a, -b)));
-	max_d = max(max_d, dot(p, vec3( a,  b, 0.0)));
-	max_d = max(max_d, dot(p, vec3(-a,  b, 0.0)));
-	max_d = max(max_d, dot(p, vec3( a, -b, 0.0)));
-	max_d = max(max_d, dot(p, vec3(-a, -b, 0.0)));
-	max_d = max(max_d, dot(p, vec3( b, 0.0,  a)));
-	max_d = max(max_d, dot(p, vec3(-b, 0.0,  a)));
-	max_d = max(max_d, dot(p, vec3( b, 0.0, -a)));
-	max_d = max(max_d, dot(p, vec3(-b, 0.0, -a)));
-
-	float fw = max(fwidth(max_d), 0.005);
-	float pentagon = smoothstep(0.915 - fw, 0.915 + fw, max_d);
-	vec3 white_panel = vec3(0.92, 0.92, 0.89);
-	vec3 black_panel = vec3(0.02, 0.02, 0.03);
-	ALBEDO = mix(white_panel, black_panel, pentagon);
-	ROUGHNESS = mix(0.35, 0.45, pentagon);
-}
-"
+subdivide_width = 8
+subdivide_depth = 10
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_ball"]
-shader = SubResource("Shader_ball")
+shader = ExtResource("7_ball_shader")
 
 [sub_resource type="SphereMesh" id="SphereMesh_ball"]
 material = SubResource("ShaderMaterial_ball")
@@ -394,3 +363,9 @@ script = ExtResource("5_anim_dir")
 
 [node name="StadiumRoot" type="Node3D" parent="."]
 script = ExtResource("6_stadium")
+
+[node name="WeatherLightingController" type="Node3D" parent="."]
+script = ExtResource("8_weather")
+
+[node name="MatchFXManager3D" type="Node3D" parent="."]
+script = ExtResource("9_fx")

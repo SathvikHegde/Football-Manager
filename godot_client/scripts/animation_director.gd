@@ -3,6 +3,10 @@ class_name AnimationDirector
 
 signal crowd_excitement_pulsed(intensity: float, duration_sec: float)
 signal goal_celebration_triggered(scorer_slot: int, duration_sec: float)
+signal net_impact_triggered(is_away_goal: bool, pos_3d: Vector3, dir_3d: Vector3, strength: float)
+signal turf_burst_triggered(pos_3d: Vector3, intensity: float)
+signal woodwork_hit_triggered(pos_3d: Vector3)
+signal goal_pyro_triggered(is_away_goal: bool, is_home_scoring_team: bool)
 
 const FLOATS_PER_EVENT: int = 6
 
@@ -82,7 +86,8 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 
 		if evt_type == EVT_GOAL or evt_type == EVT_OWN_GOAL:
 			var is_first_half := (evt_tick <= 54000)
-			var home_scored := ((loc_x > 0.0) == is_first_half)
+			var is_away_goal := (loc_x > 0.0)
+			var home_scored := (is_away_goal == is_first_half)
 			var is_own_goal := (evt_type == EVT_OWN_GOAL) or (primary_slot < 0 or primary_slot >= 22 or ((primary_slot < 11) != home_scored))
 			var celebrate_slot := primary_slot
 			if is_own_goal:
@@ -100,6 +105,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"action": &"Celebrate",
 					"essential": true,
 				})
+			var net_hit := _resolve_goal_impact(bridge, evt_frame, is_away_goal, Vector2(loc_x, loc_y))
 			atmosphere_triggers.append({
 				"trigger_tick": evt_frame,
 				"event_tick": evt_tick,
@@ -108,6 +114,12 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				"crowd_intensity": 1.0,
 				"crowd_duration": GOAL_CROWD_DURATION_SEC,
 				"celebrate_cam": true,
+				"is_away_goal": is_away_goal,
+				"home_scored": home_scored,
+				"net_pos": net_hit["pos"],
+				"net_dir": net_hit["dir"],
+				"net_strength": 0.85,
+				"fx_kind": &"goal",
 			})
 			continue
 
@@ -123,6 +135,8 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 			})
 			continue
 		elif evt_type == EVT_WOODWORK_HIT:
+			var ww_away := (loc_x > 0.0)
+			var ww_hit := _resolve_woodwork_impact(bridge, evt_frame, ww_away, Vector2(loc_x, loc_y))
 			atmosphere_triggers.append({
 				"trigger_tick": evt_frame,
 				"event_tick": evt_tick,
@@ -131,6 +145,11 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				"crowd_intensity": 0.80,
 				"crowd_duration": 1.8,
 				"celebrate_cam": false,
+				"is_away_goal": ww_away,
+				"net_pos": ww_hit["pos"],
+				"net_dir": ww_hit["dir"],
+				"net_strength": 0.30,
+				"fx_kind": &"woodwork",
 			})
 			continue
 
@@ -186,6 +205,9 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"crowd_intensity": 0.38,
 					"crowd_duration": 0.9,
 					"celebrate_cam": false,
+					"fx_kind": &"turf",
+					"fx_pos": Vector3(loc_x, 0.04, -loc_y),
+					"fx_strength": 1.0,
 				})
 			EVT_TACKLE_WON:
 				triggers.append({
@@ -196,6 +218,18 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"secondary_slot": secondary_slot,
 					"action": &"Tackle",
 					"essential": false,
+				})
+				atmosphere_triggers.append({
+					"trigger_tick": evt_frame,
+					"event_tick": evt_tick,
+					"event_type": evt_type,
+					"slot": primary_slot,
+					"crowd_intensity": 0.0,
+					"crowd_duration": 0.0,
+					"celebrate_cam": false,
+					"fx_kind": &"turf",
+					"fx_pos": Vector3(loc_x, 0.04, -loc_y),
+					"fx_strength": 0.85,
 				})
 			EVT_SAVE:
 				var dive_action := _resolve_gk_dive_side(bridge, evt_tick, primary_slot)
@@ -225,6 +259,43 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 	triggers.sort_custom(sort_fn)
 	atmosphere_triggers.sort_custom(sort_fn)
 	reset_cursor(0)
+
+func _resolve_goal_impact(bridge: Node, evt_frame: int, is_away_goal: bool, loc_sim: Vector2) -> Dictionary:
+	var sign_x := 1.0 if is_away_goal else -1.0
+	var default_pos := Vector3(sign_x * 54.4, 1.15, clampf(-loc_sim.y, -3.4, 3.4))
+	var default_dir := Vector3(sign_x, 0.0, 0.0)
+	if not bridge or not bridge.has_method("get_frame_data"):
+		return {"pos": default_pos, "dir": default_dir}
+	var cur: PackedFloat32Array = bridge.get_frame_data(evt_frame)
+	var prev: PackedFloat32Array = bridge.get_frame_data(maxi(0, evt_frame - 1))
+	if cur.size() < 93 or prev.size() < 93:
+		return {"pos": default_pos, "dir": default_dir}
+	var p0 := Vector3(prev[1], maxf(0.15, prev[3]), -prev[2])
+	var p1 := Vector3(cur[1], maxf(0.15, cur[3]), -cur[2])
+	var vel := p1 - p0
+	var dir := vel.normalized() if vel.length_squared() > 0.0001 else default_dir
+	dir.x = sign_x * maxf(0.45, absf(dir.x))
+	dir = dir.normalized()
+	var hit_pos := Vector3(
+		sign_x * 54.35,
+		clampf(p1.y, 0.25, 2.30),
+		clampf(p1.z, -3.45, 3.45)
+	)
+	return {"pos": hit_pos, "dir": dir}
+
+func _resolve_woodwork_impact(bridge: Node, evt_frame: int, is_away_goal: bool, loc_sim: Vector2) -> Dictionary:
+	var sign_x := 1.0 if is_away_goal else -1.0
+	var hit_z := clampf(-loc_sim.y, -3.66, 3.66)
+	var hit_y := 1.5
+	if bridge and bridge.has_method("get_frame_data"):
+		var cur: PackedFloat32Array = bridge.get_frame_data(evt_frame)
+		if cur.size() >= 93:
+			hit_y = clampf(cur[3], 0.25, 2.44)
+			hit_z = clampf(-cur[2], -3.66, 3.66)
+	return {
+		"pos": Vector3(sign_x * 52.5, hit_y, hit_z),
+		"dir": Vector3(sign_x, 0.0, 0.0),
+	}
 
 func _resolve_own_goal_celebration_slot(bridge: Node, evt_frame: int, home_scored: bool, goal_loc: Vector2) -> int:
 	if not bridge or not bridge.has_method("get_frame_data"):
@@ -319,9 +390,22 @@ func process_tick(
 
 		var intensity: float = float(atrig["crowd_intensity"])
 		var duration: float = float(atrig["crowd_duration"])
-		emit_signal("crowd_excitement_pulsed", intensity, duration)
+		if intensity > 0.001:
+			emit_signal("crowd_excitement_pulsed", intensity, duration)
 		if bool(atrig["celebrate_cam"]):
 			emit_signal("goal_celebration_triggered", int(atrig["slot"]), GOAL_CAM_DURATION_SEC)
+
+		var fx_kind: StringName = atrig.get("fx_kind", &"")
+		if fx_kind == &"goal":
+			var is_away := bool(atrig["is_away_goal"])
+			emit_signal("net_impact_triggered", is_away, atrig["net_pos"], atrig["net_dir"], float(atrig["net_strength"]))
+			emit_signal("goal_pyro_triggered", is_away, bool(atrig["home_scored"]))
+		elif fx_kind == &"woodwork":
+			var ww_away := bool(atrig["is_away_goal"])
+			emit_signal("net_impact_triggered", ww_away, atrig["net_pos"], atrig["net_dir"], float(atrig["net_strength"]))
+			emit_signal("woodwork_hit_triggered", atrig["net_pos"])
+		elif fx_kind == &"turf":
+			emit_signal("turf_burst_triggered", atrig["fx_pos"], float(atrig["fx_strength"]))
 
 	last_processed_tick = current_tick
 

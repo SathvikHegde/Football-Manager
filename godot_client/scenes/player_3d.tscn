@@ -1,6 +1,7 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scripts/player_visual_3d.gd" id="1_player_vis"]
+[ext_resource type="Shader" path="res://shaders/contact_shadow.gdshader" id="2_contact_shadow"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_torso"]
 albedo_color = Color(0.117647, 0.533333, 0.898039, 1)
@@ -42,8 +43,20 @@ height = 0.22
 radial_segments = 12
 rings = 1
 
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_contact_shadow"]
+shader = ExtResource("2_contact_shadow")
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_contact_shadow"]
+material = SubResource("ShaderMaterial_contact_shadow")
+size = Vector2(1.05, 0.9)
+
 [node name="Player3D" type="Node3D"]
 script = ExtResource("1_player_vis")
+
+[node name="ContactShadow" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.017, 0)
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_contact_shadow")
 
 [node name="ModelPivot" type="Node3D" parent="."]
 

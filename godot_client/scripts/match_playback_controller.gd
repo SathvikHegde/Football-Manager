@@ -233,6 +233,26 @@ func toggle_lighting_mode() -> bool:
 		return pitch_3d.toggle_lighting_mode()
 	return false
 
+func cycle_weather_preset(step: int = 1) -> int:
+	if pitch_3d:
+		return pitch_3d.cycle_weather_preset(step)
+	return 0
+
+func get_weather_short_label() -> String:
+	if pitch_3d:
+		return pitch_3d.get_weather_short_label()
+	return "N Day"
+
+func set_quality_preset(preset: int, persist: bool = true) -> int:
+	if pitch_3d:
+		return pitch_3d.set_quality_preset(preset, persist)
+	return 2
+
+func get_quality_preset() -> int:
+	if pitch_3d:
+		return pitch_3d.get_quality_preset()
+	return 2
+
 func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> void:
 	if total_frames <= 0 or not bridge:
 		return
@@ -249,6 +269,7 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 	var ball_result: Vector3
 	var ball_owner := int(data_a[4])
 	var ball_teleported := false
+	var ball_speed := 0.0
 
 	if t_floor == t_ceil:
 		ball_result = Vector3(data_a[1], data_a[2], data_a[3])
@@ -264,14 +285,17 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 			return
 		var ball_a := Vector3(data_a[1], data_a[2], data_a[3])
 		var ball_b := Vector3(data_b[1], data_b[2], data_b[3])
+		var ball_disp := ball_a.distance_to(ball_b)
 
 		# Teleport Guard: snap ball to frame_b if displacement > 6.0m in a single tick
-		if ball_a.distance_to(ball_b) > 6.0:
+		if ball_disp > 6.0:
 			ball_result = ball_b
 			ball_owner = int(data_b[4])
 			ball_teleported = true
+			ball_speed = 0.0
 		else:
 			ball_result = ball_a.lerp(ball_b, frac)
+			ball_speed = ball_disp / 0.05
 
 		for i in range(22):
 			var base := 5 + i * 4
@@ -311,7 +335,8 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 			playback_speed,
 			is_playing,
 			ball_teleported,
-			play_state_id
+			play_state_id,
+			ball_speed
 		)
 
 	if match_hud:

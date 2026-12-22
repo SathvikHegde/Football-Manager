@@ -32,6 +32,7 @@ const CamRigScript = preload("res://scripts/camera_rig_3d.gd")
 @onready var cam_2d_btn: Button = $UI/TopBar/ViewButtons/Cam2DBtn
 @onready var labels_btn: Button = $UI/TopBar/ViewButtons/LabelsBtn
 @onready var lighting_btn: Button = $UI/TopBar/ViewButtons/LightingBtn
+@onready var quality_option: OptionButton = $UI/TopBar/ViewButtons/QualityOption
 @onready var orbit_hint_label: Label = $UI/OrbitHintLabel
 
 @onready var team_option: OptionButton = $UI/TacticalPanel/Margin/VBox/TeamRow/TeamOption
@@ -51,7 +52,7 @@ var view_buttons: Array[Button] = []
 
 func _ready() -> void:
 	print("==================================================")
-	print("Football Manager 3D & 2D Match Viewer (Stage 4.5C)")
+	print("Football Manager 3D & 2D Match Viewer (Stage 4.6A)")
 	print("==================================================")
 
 	view_buttons = [
@@ -67,6 +68,7 @@ func _ready() -> void:
 	_connect_ui_controls()
 
 	playback.setup(view_container_2d, pitch_view, view_container_3d, pitch_3d, match_hud)
+	_setup_graphics_controls()
 	var ok := playback.initialize_engine(12345)
 	if not ok and status_label:
 		status_label.text = "Warning: Bridge missing"
@@ -110,7 +112,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_L:
 				_on_labels_toggled()
 			KEY_N:
-				_on_lighting_toggled()
+				_on_weather_cycled(-1 if event.shift_pressed else 1)
 
 func _connect_playback_signals() -> void:
 	playback.match_loaded.connect(_on_match_loaded)
@@ -164,7 +166,7 @@ func _connect_ui_controls() -> void:
 	if labels_btn:
 		labels_btn.pressed.connect(_on_labels_toggled)
 	if lighting_btn:
-		lighting_btn.pressed.connect(_on_lighting_toggled)
+		lighting_btn.pressed.connect(func(): _on_weather_cycled(1))
 
 func _on_match_loaded(_seed: int, total_ticks: int, meta: Dictionary) -> void:
 	if scrub_slider:
@@ -210,10 +212,23 @@ func _on_labels_toggled() -> void:
 		labels_btn.set_pressed_no_signal(visible_now)
 
 func _on_lighting_toggled() -> void:
-	var evening_now := playback.toggle_lighting_mode()
+	_on_weather_cycled(1)
+
+func _on_weather_cycled(step: int) -> void:
+	playback.cycle_weather_preset(step)
 	if lighting_btn:
-		lighting_btn.set_pressed_no_signal(evening_now)
-		lighting_btn.text = "N Day" if evening_now else "N Eve"
+		lighting_btn.text = playback.get_weather_short_label()
+
+func _setup_graphics_controls() -> void:
+	if quality_option:
+		quality_option.clear()
+		quality_option.add_item("Med", 0)
+		quality_option.add_item("High", 1)
+		quality_option.add_item("Ultra", 2)
+		quality_option.selected = clampi(playback.get_quality_preset(), 0, 2)
+		quality_option.item_selected.connect(func(idx: int): playback.set_quality_preset(idx, true))
+	if lighting_btn:
+		lighting_btn.text = playback.get_weather_short_label()
 
 func _on_step_back_pressed() -> void:
 	playback.step_back()

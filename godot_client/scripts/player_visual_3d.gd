@@ -36,6 +36,7 @@ const ACTION_DURATIONS: Dictionary = {
 @export var model_yaw_offset_rad: float = PI
 
 @onready var model_pivot: Node3D = $ModelPivot
+@onready var contact_shadow: MeshInstance3D = get_node_or_null("ContactShadow") as MeshInstance3D
 @onready var fallback_rig: Node3D = $ModelPivot/FallbackRig
 @onready var torso_mesh: MeshInstance3D = $ModelPivot/FallbackRig/TorsoMesh
 @onready var shorts_mesh: MeshInstance3D = $ModelPivot/FallbackRig/ShortsMesh
@@ -55,6 +56,7 @@ var skin_tone: Color = Color(0.87, 0.71, 0.58, 1.0)
 
 var smoothed_speed: float = 0.0
 var stride_phase: float = 0.0
+var contact_shadow_base_opacity: float = 0.48
 var playback_speed_mult: float = 1.0
 var is_playback_active: bool = true
 var has_prev_pos: bool = false
@@ -139,6 +141,11 @@ func setup_player(p_slot_index: int) -> void:
 func set_label_visible(p_visible: bool) -> void:
 	if number_label:
 		number_label.visible = p_visible
+
+func set_contact_shadow_opacity(opacity: float) -> void:
+	contact_shadow_base_opacity = clampf(opacity, 0.0, 0.85)
+	if contact_shadow:
+		contact_shadow.set_instance_shader_parameter("shadow_opacity", contact_shadow_base_opacity)
 
 func _ensure_shared_assets() -> void:
 	if _cache_initialized:
@@ -749,6 +756,15 @@ func update_motion(
 			anim_tree.set(&"parameters/ActionTimeScale/scale", 0.0)
 	else:
 		_update_fallback_pose(delta)
+
+	if contact_shadow:
+		var lift := 0.0
+		if not using_skinned_model and model_pivot:
+			lift = maxf(0.0, model_pivot.position.y)
+		elif fallback_action == &"GK_Dive_Left" or fallback_action == &"GK_Dive_Right":
+			lift = 0.16
+		var fade := 1.0 - clampf(lift / 0.65, 0.0, 0.55)
+		contact_shadow.set_instance_shader_parameter("shadow_opacity", contact_shadow_base_opacity * fade)
 
 func _update_fallback_pose(delta: float) -> void:
 	if not model_pivot:

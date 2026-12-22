@@ -95,23 +95,32 @@ func reset_crowd_excitement() -> void:
 	_apply_global_excitement(0.0)
 
 func set_evening_mode(evening: bool) -> void:
-	is_evening = evening
+	set_floodlight_power(1.0 if evening else 0.0, evening)
+
+func set_floodlight_power(power: float, evening_look: bool) -> void:
+	var p := clampf(power, 0.0, 1.0)
+	is_evening = evening_look
 	for mat in floodlight_lamp_mats:
-		if evening:
-			mat.albedo_color = Color(1.0, 0.98, 0.92)
+		if p > 0.05:
+			mat.albedo_color = Color(0.95, 0.94, 0.88).lerp(Color(1.0, 0.98, 0.92), p)
 			mat.emission_enabled = true
-			mat.emission = Color(1.0, 0.97, 0.88)
-			mat.emission_energy_multiplier = 4.5
+			mat.emission = Color(1.0, 0.92, 0.78).lerp(Color(1.0, 0.97, 0.90), p)
+			mat.emission_energy_multiplier = lerpf(1.4, 4.2, p)
 		else:
 			mat.albedo_color = Color(0.84, 0.86, 0.90)
 			mat.emission_enabled = false
 			mat.emission_energy_multiplier = 0.0
 
 	for spot in floodlight_spots:
-		spot.visible = evening
+		spot.visible = (p > 0.05)
+		spot.spot_range = 195.0
+		spot.spot_angle = 60.0
+		spot.spot_attenuation = 0.65
+		spot.light_energy = 7.5 * p
+		spot.light_color = Color(1.0, 0.88, 0.72).lerp(Color(0.94, 0.97, 1.0), p)
 
 	if ad_board_mat:
-		ad_board_mat.set_shader_parameter("emission_strength", 0.42 if evening else 0.08)
+		ad_board_mat.set_shader_parameter("emission_strength", lerpf(0.08, 0.44, p if evening_look else p * 0.5))
 
 func _apply_global_excitement(val: float) -> void:
 	RenderingServer.global_shader_parameter_set("crowd_excitement", clampf(val, 0.0, 1.0))

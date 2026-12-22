@@ -27,4 +27,20 @@ crowd_excitement={
 "type": "float",
 "value": 0.0
 }
+surface_wetness={
+"type": "float",
+"value": 0.0
+}
+goal_flash_team={
+"type": "int",
+"value": -1
+}
+goal_flash_strength={
+"type": "float",
+"value": 0.0
+}
+match_progress={
+"type": "float",
+"value": 0.0
+}
 

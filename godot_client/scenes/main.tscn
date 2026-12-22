@@ -41,7 +41,7 @@ offset_top = 8.0
 offset_right = -20.0
 offset_bottom = 42.0
 grow_horizontal = 2
-theme_override_constants/separation = 14
+theme_override_constants/separation = 10
 
 [node name="TitleLabel" type="Label" parent="UI/TopBar"]
 layout_mode = 2
@@ -55,7 +55,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(0.7, 0.7, 0.7, 1)
 theme_override_font_sizes/font_size = 13
-text = "Stage 4.5C: 3D Match Viewer"
+text = "Stage 4.6A: Ultra Graphics"
 vertical_alignment = 1
 clip_text = true
 
@@ -111,10 +111,16 @@ text = "L IDs"
 [node name="LightingBtn" type="Button" parent="UI/TopBar/ViewButtons"]
 layout_mode = 2
 focus_mode = 0
-tooltip_text = "Toggle Daylight / Floodlit Evening (N)"
+tooltip_text = "Cycle Weather / Lighting (N forward, Shift+N backward)"
 theme_override_font_sizes/font_size = 12
-toggle_mode = true
-text = "N Eve"
+text = "N Day"
+
+[node name="QualityOption" type="OptionButton" parent="UI/TopBar/ViewButtons"]
+custom_minimum_size = Vector2(68, 0)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Graphics Quality Preset (saved automatically)"
+theme_override_font_sizes/font_size = 12
 
 [node name="TickLabel" type="Label" parent="UI/TopBar"]
 custom_minimum_size = Vector2(150, 0)
