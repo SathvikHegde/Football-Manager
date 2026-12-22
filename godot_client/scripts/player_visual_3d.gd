@@ -2,6 +2,8 @@ extends Node3D
 class_name PlayerVisual3D
 
 const KIT_SHADER: Shader = preload("res://shaders/player_kit.gdshader")
+const JERSEY_NUMBER_SHADER: Shader = preload("res://shaders/jersey_number.gdshader")
+const GraphicsSettingsScript = preload("res://scripts/graphics_settings_3d.gd")
 const CHARACTER_GLB_PATH: String = "res://assets/characters/footballer.glb"
 const CHARACTER_FBX_PATH: String = "res://assets/models/player.fbx"
 const ANIMATIONS_DIR: String = "res://assets/animations/"
@@ -21,6 +23,15 @@ const ACTION_TIME_SCALES: Dictionary = {
 	&"Tackle": 1.9,
 	&"GK_Dive_Left": 2.35,
 	&"GK_Dive_Right": 2.35,
+	&"GK_Catch": 1.5,
+	&"GK_Miss": 1.6,
+	&"GK_DropKick": 2.5,
+	&"GK_Pass": 2.3,
+	&"GK_Throw": 2.4,
+	&"Receive": 3.4,
+	&"Header": 2.2,
+	&"Trip": 1.6,
+	&"StandingUp": 1.6,
 	&"Celebrate": 1.0,
 }
 
@@ -30,8 +41,38 @@ const ACTION_DURATIONS: Dictionary = {
 	&"Tackle": 0.85,
 	&"GK_Dive_Left": 1.25,
 	&"GK_Dive_Right": 1.25,
+	&"GK_Catch": 0.82,
+	&"GK_Miss": 1.40,
+	&"GK_DropKick": 1.15,
+	&"GK_Pass": 0.90,
+	&"GK_Throw": 1.10,
+	&"Receive": 0.62,
+	&"Header": 0.78,
+	&"Trip": 0.92,
+	&"StandingUp": 0.95,
 	&"Celebrate": 1.85,
 }
+
+const ACTION_PRIORITY: Dictionary = {
+	&"Receive": 1,
+	&"Pass": 2,
+	&"GK_Pass": 2,
+	&"GK_Throw": 2,
+	&"GK_DropKick": 3,
+	&"Tackle": 3,
+	&"StandingUp": 3,
+	&"Trip": 3,
+	&"Header": 4,
+	&"Shoot": 4,
+	&"GK_Catch": 5,
+	&"GK_Dive_Left": 5,
+	&"GK_Dive_Right": 5,
+	&"GK_Miss": 5,
+	&"Celebrate": 6,
+}
+
+const JERSEY_CELL_SIZE: int = 128
+const JERSEY_ATLAS_COUNT: int = 11
 
 @export var model_yaw_offset_rad: float = PI
 
@@ -45,6 +86,7 @@ const ACTION_DURATIONS: Dictionary = {
 @onready var number_label: Label3D = $NumberLabel
 
 var slot_index: int = 0
+var jersey_number: int = 1
 var is_home: bool = true
 var is_gk: bool = false
 var using_skinned_model: bool = false
@@ -53,8 +95,10 @@ var kit_primary: Color = Color("#1e88e5")
 var kit_secondary: Color = Color("#ffffff")
 var shorts_color: Color = Color("#f2f4f8")
 var skin_tone: Color = Color(0.87, 0.71, 0.58, 1.0)
+var number_ink_color: Color = Color(0.97, 0.98, 1.0, 0.96)
 
 var smoothed_speed: float = 0.0
+var smoothed_loco_vec: Vector2 = Vector2.ZERO
 var stride_phase: float = 0.0
 var contact_shadow_base_opacity: float = 0.48
 var playback_speed_mult: float = 1.0
@@ -65,6 +109,13 @@ var prev_pos_3d: Vector3 = Vector3.ZERO
 var skinned_root: Node3D = null
 var anim_player: AnimationPlayer = null
 var anim_tree: AnimationTree = null
+var back_number_mesh: MeshInstance3D = null
+var spine2_attachment: BoneAttachment3D = null
+
+var active_action: StringName = &""
+var active_action_timer: float = 0.0
+var pending_followup_action: StringName = &""
+var followup_countdown: float = 0.0
 
 var fallback_action: StringName = &""
 var fallback_action_timer: float = 0.0
@@ -84,7 +135,10 @@ static var _cached_skinned_mats: Dictionary = {}
 static var _cached_fallback_mat: ShaderMaterial = null
 static var _cached_hair_mat: BaseMaterial3D = null
 static var _cached_eyelash_mat: BaseMaterial3D = null
-static var _warned_missing_clips: bool = false
+static var _cached_jersey_mat: ShaderMaterial = null
+static var _cached_jersey_mesh: ArrayMesh = null
+static var _cached_jersey_vp: SubViewport = null
+static var _logged_fallback_info: bool = false
 
 func _enter_tree() -> void:
 	_active_instances += 1
@@ -98,45 +152,154 @@ static func _clear_shared_cache() -> void:
 	_cache_initialized = false
 	_cached_char_scene = null
 	_cached_anim_lib = null
+	if _cached_jersey_mat:
+		_cached_jersey_mat.set_shader_parameter("atlas_tex", null)
+		_cached_jersey_mat.set_shader_parameter("has_atlas", false)
+	for sm in _cached_skinned_mats.values():
+		if sm is ShaderMaterial:
+			(sm as ShaderMaterial).set_shader_parameter("albedo_tex", null)
+			(sm as ShaderMaterial).set_shader_parameter("normal_tex", null)
 	_cached_skinned_mats.clear()
 	_cached_fallback_mat = null
 	_cached_hair_mat = null
 	_cached_eyelash_mat = null
+	_cached_jersey_mat = null
+	_cached_jersey_mesh = null
+	if _cached_jersey_vp and is_instance_valid(_cached_jersey_vp) and not _cached_jersey_vp.is_queued_for_deletion():
+		_cached_jersey_vp.queue_free()
+	_cached_jersey_vp = null
+
+static func ensure_jersey_atlas(host_node: Node) -> void:
+	if _cached_jersey_mat != null and _cached_jersey_mesh != null:
+		return
+	if _cached_jersey_mesh == null:
+		_cached_jersey_mesh = _build_curved_number_quad(0.26, 0.28, 6, 0.015)
+
+	var is_headless := GraphicsSettingsScript.is_headless()
+	if _cached_jersey_mat == null:
+		_cached_jersey_mat = ShaderMaterial.new()
+		_cached_jersey_mat.shader = JERSEY_NUMBER_SHADER
+		_cached_jersey_mat.set_shader_parameter("has_atlas", false)
+
+	if host_node == null or not is_instance_valid(host_node):
+		return
+	if _cached_jersey_vp != null and is_instance_valid(_cached_jersey_vp):
+		return
+
+	var vp := SubViewport.new()
+	vp.name = "JerseyNumberAtlasViewport"
+	vp.size = Vector2i(JERSEY_CELL_SIZE * JERSEY_ATLAS_COUNT, JERSEY_CELL_SIZE)
+	vp.disable_3d = true
+	vp.transparent_bg = true
+	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ONCE
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED if is_headless else SubViewport.UPDATE_ONCE
+	host_node.add_child(vp)
+
+	var sys_font := SystemFont.new()
+	sys_font.font_names = PackedStringArray([
+		"Arial Black", "Impact", "Segoe UI Black", "Bahnschrift", "Liberation Sans", "DejaVu Sans"
+	])
+	sys_font.font_weight = 900
+	sys_font.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+
+	for i in range(JERSEY_ATLAS_COUNT):
+		var lbl := Label.new()
+		lbl.text = str(i + 1)
+		lbl.position = Vector2(float(i * JERSEY_CELL_SIZE), 0.0)
+		lbl.size = Vector2(float(JERSEY_CELL_SIZE), float(JERSEY_CELL_SIZE))
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.add_theme_font_override("font", sys_font)
+		lbl.add_theme_font_size_override("font_size", 90)
+		lbl.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
+		vp.add_child(lbl)
+
+	_cached_jersey_vp = vp
+	if not is_headless:
+		_cached_jersey_mat.set_shader_parameter("atlas_tex", vp.get_texture())
+		_cached_jersey_mat.set_shader_parameter("has_atlas", true)
+
+static func _build_curved_number_quad(width: float, height: float, segs: int, curve_depth: float) -> ArrayMesh:
+	# Faces -Z (outward from Mixamo Spine2 back) with u=0 at +X (viewer's left from behind) and u=1 at -X (viewer's right)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw := width * 0.5
+	var hh := height * 0.5
+	for i in range(segs):
+		var u0 := float(i) / float(segs)
+		var u1 := float(i + 1) / float(segs)
+		var t0 := u0 * 2.0 - 1.0
+		var t1 := u1 * 2.0 - 1.0
+		var x0 := -t0 * hw
+		var x1 := -t1 * hw
+		var z0 := curve_depth * (t0 * t0)
+		var z1 := curve_depth * (t1 * t1)
+		var tl := Vector3(x0,  hh, z0)
+		var tr := Vector3(x1,  hh, z1)
+		var bl := Vector3(x0, -hh, z0)
+		var br := Vector3(x1, -hh, z1)
+		var n0 := Vector3(-t0 * 0.25, 0.0, -1.0).normalized()
+		var n1 := Vector3(-t1 * 0.25, 0.0, -1.0).normalized()
+		# Clockwise order when viewed from -Z facing +Z: TL -> TR -> BR, TL -> BR -> BL
+		st.set_normal(n0); st.set_uv(Vector2(u0, 0.0)); st.add_vertex(tl)
+		st.set_normal(n1); st.set_uv(Vector2(u1, 0.0)); st.add_vertex(tr)
+		st.set_normal(n1); st.set_uv(Vector2(u1, 1.0)); st.add_vertex(br)
+		st.set_normal(n0); st.set_uv(Vector2(u0, 0.0)); st.add_vertex(tl)
+		st.set_normal(n1); st.set_uv(Vector2(u1, 1.0)); st.add_vertex(br)
+		st.set_normal(n0); st.set_uv(Vector2(u0, 1.0)); st.add_vertex(bl)
+	return st.commit()
 
 func setup_player(p_slot_index: int) -> void:
 	slot_index = p_slot_index
 	is_home = (slot_index < 11)
 	is_gk = (slot_index == 0 or slot_index == 11)
+	jersey_number = (slot_index + 1) if is_home else (slot_index - 10)
 
 	if is_home:
 		if is_gk:
 			kit_primary = Color("#f1c40f")
 			kit_secondary = Color("#181a1f")
 			shorts_color = Color("#181a1f")
+			number_ink_color = Color(0.11, 0.12, 0.14, 0.96)
 		else:
 			kit_primary = Color("#1e88e5")
 			kit_secondary = Color("#ffffff")
 			shorts_color = Color("#f2f4f8")
+			number_ink_color = Color(0.97, 0.98, 1.0, 0.96)
 	else:
 		if is_gk:
 			kit_primary = Color("#26a69a")
 			kit_secondary = Color("#181a1f")
 			shorts_color = Color("#181a1f")
+			number_ink_color = Color(0.97, 0.98, 1.0, 0.96)
 		else:
 			kit_primary = Color("#e53935")
 			kit_secondary = Color("#ffd54f")
 			shorts_color = Color("#f2f4f8")
+			number_ink_color = Color(0.97, 0.98, 1.0, 0.96)
 
 	skin_tone = SKIN_PALETTE[(slot_index * 7 + 3) % SKIN_PALETTE.size()]
 
 	if number_label:
-		var jersey_num := (slot_index + 1) if is_home else (slot_index - 10)
-		number_label.text = str(jersey_num)
+		number_label.text = str(jersey_number)
 		number_label.modulate = Color("#ffd54f") if is_gk else Color(1.0, 1.0, 1.0, 0.96)
 
+	ensure_jersey_atlas(get_parent())
 	_ensure_shared_assets()
 	_setup_visual_rig()
+	_setup_back_number()
 	_apply_kit_uniforms()
+
+func has_back_number() -> bool:
+	return back_number_mesh != null and is_instance_valid(back_number_mesh)
+
+func get_loaded_clip_names() -> PackedStringArray:
+	if _cached_anim_lib:
+		return PackedStringArray(_cached_anim_lib.get_animation_list())
+	return PackedStringArray()
+
+func get_locomotion_blend_pos() -> Vector2:
+	return smoothed_loco_vec
 
 func set_label_visible(p_visible: bool) -> void:
 	if number_label:
@@ -269,26 +432,36 @@ func _build_shared_animation_library(sk: Skeleton3D, base_ap: AnimationPlayer, s
 				var embedded := base_ap.get_animation(std_name).duplicate() as Animation
 				lib.add_animation(std_name, embedded)
 
-	# 2. Load external FBX clips if present
+	# 2. Load all local Mixamo FBX clips (23 clips total: 9 core + 14 Stage 4.6C)
 	var clip_sources := {
 		"Idle": {"files": ["Offensive Idle.fbx", "Idle.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": false, "max_xz": 0.18},
-		"Walk": {"files": ["Walk.fbx", "Walking.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
-		"Jog": {"files": ["Jog Forward.fbx", "Jog.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
+		"Jog_Forward": {"files": ["Jog Forward.fbx", "Jog.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
+		"Jog_Backward": {"files": ["Jog Backward.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
+		"Jog_Fwd_Left": {"files": ["Jog Forward Diagonal.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
+		"Jog_Back_Right": {"files": ["Jog Backward Diagonal.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
+		"Jog_Strafe_Left": {"files": ["Jog Strafe Left.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
+		"Jog_Strafe_Right": {"files": ["Jog Strafe Right.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
 		"Sprint": {"files": ["Sprint.fbx", "Fast Run.fbx", "Run with ball.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
 		"Pass": {"files": ["Soccer Pass.fbx", "Pass.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"Shoot": {"files": ["Shoot.fbx", "Soccer Shot.fbx", "Chip.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"Tackle": {"files": ["Soccer Tackle.fbx", "Tackle.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"GK_Idle": {"files": ["Goalkeeper Idle.fbx", "GK_Idle.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": false, "max_xz": 0.16},
+		"GK_Sidestep_Right": {"files": ["Goalkeeper Sidestep.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
 		"GK_Dive_Right": {"files": ["Goalkeeper Diving Save.fbx", "GK_Dive_Right.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": false, "dive_clamp": 0.65},
 		"GK_Dive_Left": {"files": ["GK_Dive_Left.fbx", "Goalkeeper Diving Save Left.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": false, "dive_clamp": 0.65},
 		"Celebrate": {"files": ["Celebrate.fbx", "Victory.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"GK_Catch": {"files": ["Goalkeeper Catch.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
+		"GK_Miss": {"files": ["Goalkeeper Miss.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"GK_DropKick": {"files": ["Goalkeeper Drop Kick.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
+		"GK_Pass": {"files": ["Goalkeeper Pass.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"GK_Throw": {"files": ["Goalie Throw.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"Receive": {"files": ["Receive Soccerball.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"Header": {"files": ["Soccer Header.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
+		"Trip": {"files": ["Soccer Trip.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
+		"StandingUp": {"files": ["Standing Up.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 	}
 
+	var fallback_notes: Array[String] = []
 	for clip_name in clip_sources.keys():
 		if lib.has_animation(clip_name):
 			continue
@@ -306,45 +479,61 @@ func _build_shared_animation_library(sk: Skeleton3D, base_ap: AnimationPlayer, s
 
 		if found_anim:
 			if clip_name == "Shoot" and used_file == "Chip.fbx":
-				missing_spec_clips.append("Shoot (using Chip.fbx fallback)")
+				fallback_notes.append("Shoot<-Chip.fbx")
 			var processed := _sanitize_animation(found_anim, cfg)
 			lib.add_animation(clip_name, processed)
 
-	# 3. Synthesize fallbacks for any missing standardized clips
+	# 3. Synthesize mirrored variants & procedural fallbacks
 	if not lib.has_animation("Idle") and base_ap and base_ap.get_animation_list().size() > 0:
 		var first_anim := base_ap.get_animation(base_ap.get_animation_list()[0]).duplicate() as Animation
 		first_anim.loop_mode = Animation.LOOP_LINEAR
 		lib.add_animation("Idle", first_anim)
 
-	if not lib.has_animation("Jog") and lib.has_animation("Idle"):
-		missing_spec_clips.append("Jog (using Idle fallback)")
-		lib.add_animation("Jog", lib.get_animation("Idle").duplicate())
+	if not lib.has_animation("Jog_Forward") and lib.has_animation("Idle"):
+		missing_spec_clips.append("Jog_Forward")
+		lib.add_animation("Jog_Forward", lib.get_animation("Idle").duplicate())
 
-	if not lib.has_animation("Walk"):
-		missing_spec_clips.append("Walk (using Jog fallback)")
-		if lib.has_animation("Jog"):
-			lib.add_animation("Walk", lib.get_animation("Jog").duplicate())
-		elif lib.has_animation("Idle"):
-			lib.add_animation("Walk", lib.get_animation("Idle").duplicate())
+	if not lib.has_animation("Jog_Backward") and lib.has_animation("Jog_Forward"):
+		lib.add_animation("Jog_Backward", lib.get_animation("Jog_Forward").duplicate())
+	if not lib.has_animation("Jog_Strafe_Left") and lib.has_animation("Jog_Forward"):
+		lib.add_animation("Jog_Strafe_Left", lib.get_animation("Jog_Forward").duplicate())
+	if not lib.has_animation("Jog_Strafe_Right") and lib.has_animation("Jog_Strafe_Left"):
+		lib.add_animation("Jog_Strafe_Right", _mirror_animation_x(lib.get_animation("Jog_Strafe_Left"), sk))
 
-	if not lib.has_animation("Sprint"):
-		missing_spec_clips.append("Sprint (using Jog fallback)")
-		if lib.has_animation("Jog"):
-			lib.add_animation("Sprint", lib.get_animation("Jog").duplicate())
+	# Mirror diagonal clips (probe confirmed: Jog Forward Diagonal = +X/+Z = Fwd-Left; Jog Backward Diagonal = -X/-Z = Back-Right)
+	if lib.has_animation("Jog_Fwd_Left") and not lib.has_animation("Jog_Fwd_Right"):
+		lib.add_animation("Jog_Fwd_Right", _mirror_animation_x(lib.get_animation("Jog_Fwd_Left"), sk))
+	elif not lib.has_animation("Jog_Fwd_Left") and lib.has_animation("Jog_Forward"):
+		lib.add_animation("Jog_Fwd_Left", lib.get_animation("Jog_Forward").duplicate())
+		lib.add_animation("Jog_Fwd_Right", lib.get_animation("Jog_Forward").duplicate())
+
+	if lib.has_animation("Jog_Back_Right") and not lib.has_animation("Jog_Back_Left"):
+		lib.add_animation("Jog_Back_Left", _mirror_animation_x(lib.get_animation("Jog_Back_Right"), sk))
+	elif not lib.has_animation("Jog_Back_Right") and lib.has_animation("Jog_Backward"):
+		lib.add_animation("Jog_Back_Right", lib.get_animation("Jog_Backward").duplicate())
+		lib.add_animation("Jog_Back_Left", lib.get_animation("Jog_Backward").duplicate())
+
+	if not lib.has_animation("Sprint") and lib.has_animation("Jog_Forward"):
+		fallback_notes.append("Sprint<-Jog_Forward")
+		lib.add_animation("Sprint", lib.get_animation("Jog_Forward").duplicate())
 
 	if not lib.has_animation("GK_Idle") and lib.has_animation("Idle"):
-		missing_spec_clips.append("GK_Idle (using Idle fallback)")
 		lib.add_animation("GK_Idle", lib.get_animation("Idle").duplicate())
 
+	# Probe confirmed Goalkeeper Sidestep.fbx moves along -X (player's Right) -> mirror for Left
+	if lib.has_animation("GK_Sidestep_Right") and not lib.has_animation("GK_Sidestep_Left"):
+		lib.add_animation("GK_Sidestep_Left", _mirror_animation_x(lib.get_animation("GK_Sidestep_Right"), sk))
+	elif not lib.has_animation("GK_Sidestep_Right"):
+		lib.add_animation("GK_Sidestep_Right", lib.get_animation("Jog_Strafe_Right").duplicate())
+		lib.add_animation("GK_Sidestep_Left", lib.get_animation("Jog_Strafe_Left").duplicate())
+
 	if not lib.has_animation("GK_Dive_Left") and lib.has_animation("GK_Dive_Right"):
-		var mirrored := _mirror_animation_x(lib.get_animation("GK_Dive_Right"), sk)
-		lib.add_animation("GK_Dive_Left", mirrored)
+		lib.add_animation("GK_Dive_Left", _mirror_animation_x(lib.get_animation("GK_Dive_Right"), sk))
 	elif not lib.has_animation("GK_Dive_Right") and lib.has_animation("GK_Dive_Left"):
-		var mirrored_r := _mirror_animation_x(lib.get_animation("GK_Dive_Left"), sk)
-		lib.add_animation("GK_Dive_Right", mirrored_r)
+		lib.add_animation("GK_Dive_Right", _mirror_animation_x(lib.get_animation("GK_Dive_Left"), sk))
 
 	if not lib.has_animation("Celebrate"):
-		missing_spec_clips.append("Celebrate (using procedural victory raise)")
+		fallback_notes.append("Celebrate<-procedural")
 		lib.add_animation("Celebrate", _build_procedural_celebrate(sk, sk_rel_path))
 
 	for req in ["Pass", "Shoot", "Tackle", "GK_Dive_Left", "GK_Dive_Right"]:
@@ -355,9 +544,12 @@ func _build_shared_animation_library(sk: Skeleton3D, base_ap: AnimationPlayer, s
 				fb.loop_mode = Animation.LOOP_NONE
 				lib.add_animation(req, fb)
 
-	if not _warned_missing_clips and not missing_spec_clips.is_empty():
-		_warned_missing_clips = true
-		push_warning("[PlayerVisual3D] Using fallbacks for missing standard clips: %s" % ", ".join(missing_spec_clips))
+	if not _logged_fallback_info and not fallback_notes.is_empty():
+		_logged_fallback_info = true
+		print("[PlayerVisual3D] Local clip mapping: %s (%d clips loaded)" % [", ".join(fallback_notes), lib.get_animation_list().size()])
+
+	if not missing_spec_clips.is_empty():
+		push_warning("[PlayerVisual3D] Missing required clips: %s" % ", ".join(missing_spec_clips))
 
 	return lib
 
@@ -623,6 +815,39 @@ func _configure_skinned_meshes(root_node: Node) -> void:
 				mi.set_surface_override_material(s, _get_or_create_skinned_mat(a_tex, n_tex))
 		mi.set_instance_shader_parameter("part_mode", part_cls)
 
+func _setup_back_number() -> void:
+	if back_number_mesh and is_instance_valid(back_number_mesh):
+		return
+	if _cached_jersey_mesh == null or _cached_jersey_mat == null:
+		return
+
+	back_number_mesh = MeshInstance3D.new()
+	back_number_mesh.name = "BackJerseyNumber"
+	back_number_mesh.mesh = _cached_jersey_mesh
+	back_number_mesh.material_override = _cached_jersey_mat
+	back_number_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	back_number_mesh.set_instance_shader_parameter("jersey_idx", clampi(jersey_number - 1, 0, 10))
+	back_number_mesh.set_instance_shader_parameter("ink_color", number_ink_color)
+
+	if using_skinned_model and skinned_root:
+		var sk := _find_first_of_type(skinned_root, "Skeleton3D") as Skeleton3D
+		var spine2_idx := _find_bone_by_suffix(sk, "Spine2")
+		if sk and spine2_idx >= 0:
+			spine2_attachment = BoneAttachment3D.new()
+			spine2_attachment.name = "Spine2NumberAttachment"
+			spine2_attachment.bone_name = sk.get_bone_name(spine2_idx)
+			sk.add_child(spine2_attachment)
+			# Mixamo Spine2 rest origin sits at (0, 1.3317, 0.0038), shirt back at z ~= -0.1213
+			back_number_mesh.position = Vector3(0.0, 0.025, -0.138)
+			spine2_attachment.add_child(back_number_mesh)
+			return
+
+	# Fallback capsule rig: -Z is forward, +Z is back
+	if torso_mesh:
+		back_number_mesh.position = Vector3(0.0, 0.14, 0.218)
+		back_number_mesh.rotation = Vector3(0.0, PI, 0.0)
+		torso_mesh.add_child(back_number_mesh)
+
 func _build_animation_tree() -> void:
 	if anim_tree:
 		anim_tree.queue_free()
@@ -633,21 +858,31 @@ func _build_animation_tree() -> void:
 
 	var blend_tree := AnimationNodeBlendTree.new()
 
-	var bs := AnimationNodeBlendSpace1D.new()
-	bs.min_space = 0.0
-	bs.max_space = 8.5
-	bs.blend_mode = AnimationNodeBlendSpace1D.BLEND_MODE_INTERPOLATED
+	var bs := AnimationNodeBlendSpace2D.new()
+	bs.min_space = Vector2(-5.0, -4.5)
+	bs.max_space = Vector2(5.0, 8.5)
+	bs.auto_triangles = true
+	bs.blend_mode = AnimationNodeBlendSpace2D.BLEND_MODE_INTERPOLATED
 
-	var idle_clip := "GK_Idle" if is_gk else "Idle"
-	var add_bs_pt := func(pos_v: float, clip: String) -> void:
+	var add_bs_pt := func(pos_v: Vector2, clip: String) -> void:
 		var node := AnimationNodeAnimation.new()
 		node.animation = clip
 		bs.add_blend_point(node, pos_v, -1, StringName(clip))
 
-	add_bs_pt.call(0.0, idle_clip)
-	add_bs_pt.call(1.8, "Walk")
-	add_bs_pt.call(4.2, "Jog")
-	add_bs_pt.call(7.5, "Sprint")
+	var idle_clip := "GK_Idle" if is_gk else "Idle"
+	var strafe_l_clip := "GK_Sidestep_Left" if is_gk else "Jog_Strafe_Left"
+	var strafe_r_clip := "GK_Sidestep_Right" if is_gk else "Jog_Strafe_Right"
+
+	add_bs_pt.call(Vector2(0.0, 0.0), idle_clip)
+	add_bs_pt.call(Vector2(0.0, 4.2), "Jog_Forward")
+	add_bs_pt.call(Vector2(0.0, -3.5), "Jog_Backward")
+	add_bs_pt.call(Vector2(-3.2, 3.0), "Jog_Fwd_Left")
+	add_bs_pt.call(Vector2(3.2, 3.0), "Jog_Fwd_Right")
+	add_bs_pt.call(Vector2(-3.2, -2.5), "Jog_Back_Left")
+	add_bs_pt.call(Vector2(3.2, -2.5), "Jog_Back_Right")
+	add_bs_pt.call(Vector2(-4.0, 0.0), strafe_l_clip)
+	add_bs_pt.call(Vector2(4.0, 0.0), strafe_r_clip)
+	add_bs_pt.call(Vector2(0.0, 7.2), "Sprint")
 
 	var loco_scale := AnimationNodeTimeScale.new()
 	var action_anim := AnimationNodeAnimation.new()
@@ -674,7 +909,7 @@ func _build_animation_tree() -> void:
 	anim_tree.tree_root = blend_tree
 	anim_tree.anim_player = anim_tree.get_path_to(anim_player)
 	anim_tree.active = true
-	anim_tree.set(&"parameters/Locomotion/blend_position", 0.0)
+	anim_tree.set(&"parameters/Locomotion/blend_position", Vector2.ZERO)
 	anim_tree.set(&"parameters/LocoTimeScale/scale", 1.0)
 	anim_tree.set(&"parameters/ActionTimeScale/scale", 1.0)
 
@@ -717,38 +952,68 @@ func update_motion(
 	p_inst_speed: float,
 	p_playback_speed: float,
 	p_is_playing: bool,
-	p_discontinuous: bool
+	p_discontinuous: bool,
+	p_vel_3d: Vector3 = Vector3.INF
 ) -> void:
 	position = p_pos_3d
 	rotation.y = p_facing_rad - PI * 0.5
 	playback_speed_mult = maxf(0.25, p_playback_speed)
 	is_playback_active = p_is_playing
 
-	var target_speed := p_inst_speed
-	if target_speed < 0.0:
-		if has_prev_pos and not p_discontinuous and delta > 0.0001:
-			var disp := p_pos_3d - prev_pos_3d
-			disp.y = 0.0
-			target_speed = disp.length() / maxf(delta * playback_speed_mult, 0.001)
-		else:
-			target_speed = 0.0
+	var world_vel := Vector3.ZERO
+	if p_vel_3d.is_finite():
+		world_vel = Vector3(p_vel_3d.x, 0.0, p_vel_3d.z)
+	elif has_prev_pos and not p_discontinuous and delta > 0.0001:
+		var disp := p_pos_3d - prev_pos_3d
+		disp.y = 0.0
+		world_vel = disp / maxf(delta * playback_speed_mult, 0.001)
+	elif p_inst_speed > 0.0:
+		world_vel = -basis.z * p_inst_speed
+
+	var target_speed := p_inst_speed if p_inst_speed >= 0.0 else world_vel.length()
+	if world_vel.length_squared() < 0.0001 and target_speed > 0.01:
+		world_vel = -basis.z * target_speed
+
+	# Project world velocity into Player3D local frame (-Z forward, +X right)
+	var local_vel := basis.inverse() * world_vel
+	var target_loco := Vector2(
+		clampf(local_vel.x, -5.0, 5.0),
+		clampf(-local_vel.z, -4.5, 8.5)
+	)
 
 	prev_pos_3d = p_pos_3d
 	has_prev_pos = true
 
 	if p_discontinuous:
+		smoothed_loco_vec = target_loco
 		smoothed_speed = clampf(target_speed, 0.0, 9.5)
 	else:
 		var alpha := 1.0 - exp(-12.0 * clampf(delta, 0.001, 0.1))
+		smoothed_loco_vec = smoothed_loco_vec.lerp(target_loco, alpha)
 		smoothed_speed = lerpf(smoothed_speed, clampf(target_speed, 0.0, 9.5), alpha)
 
+	# Drive active one-shot countdown & Trip -> StandingUp follow-up chaining
+	if is_playback_active:
+		var scaled_dt := delta * playback_speed_mult
+		if active_action_timer > 0.0:
+			active_action_timer = maxf(0.0, active_action_timer - scaled_dt)
+			if active_action_timer <= 0.0:
+				active_action = &""
+		if followup_countdown > 0.0 and pending_followup_action != &"":
+			followup_countdown = maxf(0.0, followup_countdown - scaled_dt)
+			if followup_countdown <= 0.0:
+				var next_act := pending_followup_action
+				pending_followup_action = &""
+				_fire_action_immediate(next_act)
+
 	if using_skinned_model and anim_tree:
-		anim_tree.set(&"parameters/Locomotion/blend_position", smoothed_speed)
+		anim_tree.set(&"parameters/Locomotion/blend_position", smoothed_loco_vec)
 		if is_playback_active:
 			var loco_mult := 1.0
-			if smoothed_speed >= 0.45:
-				var ref_speed := lerpf(2.2, 6.2, clampf((smoothed_speed - 1.5) / 6.0, 0.0, 1.0))
-				loco_mult = clampf(smoothed_speed / ref_speed, 0.7, 1.4)
+			var mag := smoothed_loco_vec.length()
+			if mag >= 0.45:
+				var ref_speed := lerpf(3.1, 6.2, clampf((mag - 1.5) / 6.0, 0.0, 1.0))
+				loco_mult = clampf(mag / ref_speed, 0.68, 1.45)
 			anim_tree.set(&"parameters/LocoTimeScale/scale", loco_mult * playback_speed_mult)
 			anim_tree.set(&"parameters/ActionTimeScale/scale", current_action_scale * playback_speed_mult)
 		else:
@@ -761,8 +1026,10 @@ func update_motion(
 		var lift := 0.0
 		if not using_skinned_model and model_pivot:
 			lift = maxf(0.0, model_pivot.position.y)
-		elif fallback_action == &"GK_Dive_Left" or fallback_action == &"GK_Dive_Right":
+		elif active_action == &"GK_Dive_Left" or active_action == &"GK_Dive_Right" or fallback_action == &"GK_Dive_Left" or fallback_action == &"GK_Dive_Right":
 			lift = 0.16
+		elif active_action == &"Header" or fallback_action == &"Header":
+			lift = 0.24
 		var fade := 1.0 - clampf(lift / 0.65, 0.0, 0.55)
 		contact_shadow.set_instance_shader_parameter("shadow_opacity", contact_shadow_base_opacity * fade)
 
@@ -784,12 +1051,30 @@ func _update_fallback_pose(delta: float) -> void:
 		var prog := 1.0 - (fallback_action_timer / maxf(fallback_action_duration, 0.01))
 		var pulse := sin(clampf(prog, 0.0, 1.0) * PI)
 		match fallback_action:
-			&"Pass", &"Shoot":
+			&"Pass", &"Shoot", &"GK_Pass", &"GK_DropKick":
 				lean_x += pulse * 0.32
 				bob_y += pulse * 0.06
+			&"Receive":
+				lean_x -= pulse * 0.12
+				bob_y -= pulse * 0.05
+			&"Header":
+				bob_y += pulse * 0.32
+				lean_x += pulse * 0.22
 			&"Tackle":
 				bob_y -= pulse * 0.34
 				lean_x += pulse * 0.48
+			&"Trip":
+				bob_y -= clampf(prog * 1.2, 0.0, 1.0) * 0.36
+				lean_x += clampf(prog * 1.2, 0.0, 1.0) * 0.85
+			&"StandingUp":
+				bob_y -= (1.0 - prog) * 0.34
+				lean_x += (1.0 - prog) * 0.65
+			&"GK_Catch":
+				bob_y += pulse * 0.10
+				lean_x += pulse * 0.18
+			&"GK_Miss":
+				bob_y += absf(sin(prog * PI * 2.0)) * 0.16
+				lean_x -= 0.15 * pulse
 			&"GK_Dive_Left":
 				roll_z = pulse * 1.05
 				offset_xz.x = -pulse * 0.58
@@ -809,24 +1094,54 @@ func _update_fallback_pose(delta: float) -> void:
 	model_pivot.rotation.z = roll_z
 
 func trigger_action(action_name: StringName) -> void:
+	# Do not interrupt higher-priority active action (e.g., Receive cancelling Shoot or GK_Dive)
+	if active_action != &"" and active_action_timer > 0.0:
+		var cur_pri := int(ACTION_PRIORITY.get(active_action, 2))
+		var new_pri := int(ACTION_PRIORITY.get(action_name, 2))
+		if new_pri < cur_pri:
+			return
+	pending_followup_action = &""
+	followup_countdown = 0.0
+	_fire_action_immediate(action_name)
+
+func _fire_action_immediate(action_name: StringName) -> void:
 	var clip_str := String(action_name)
+	active_action = action_name
+	var act_scale := float(ACTION_TIME_SCALES.get(action_name, 1.6))
+
 	if using_skinned_model and anim_tree and _cached_anim_lib and _cached_anim_lib.has_animation(clip_str):
+		var clip_anim := _cached_anim_lib.get_animation(clip_str)
+		var play_len := (clip_anim.length / maxf(act_scale, 0.1)) if clip_anim else float(ACTION_DURATIONS.get(action_name, 0.7))
+		active_action_timer = clampf(play_len, 0.25, 2.2)
+
 		var blend_tree := anim_tree.tree_root as AnimationNodeBlendTree
 		if blend_tree:
 			var action_node := blend_tree.get_node(&"ActionAnim") as AnimationNodeAnimation
 			if action_node:
 				action_node.animation = action_name
-		current_action_scale = float(ACTION_TIME_SCALES.get(action_name, 1.6))
+		current_action_scale = act_scale
 		anim_tree.set(&"parameters/ActionTimeScale/scale", current_action_scale * playback_speed_mult if is_playback_active else 0.0)
 		anim_tree.set(&"parameters/ActionOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+
+		if action_name == &"Trip" and _cached_anim_lib.has_animation("StandingUp"):
+			pending_followup_action = &"StandingUp"
+			followup_countdown = maxf(0.18, play_len - 0.12)
 	else:
 		fallback_action = action_name
 		fallback_action_duration = float(ACTION_DURATIONS.get(action_name, 0.7))
 		fallback_action_timer = fallback_action_duration
+		active_action_timer = fallback_action_duration
+		if action_name == &"Trip":
+			pending_followup_action = &"StandingUp"
+			followup_countdown = maxf(0.18, fallback_action_duration - 0.10)
 
 func clear_one_shots() -> void:
 	if using_skinned_model and anim_tree:
 		anim_tree.set(&"parameters/ActionOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
+	active_action = &""
+	active_action_timer = 0.0
+	pending_followup_action = &""
+	followup_countdown = 0.0
 	fallback_action = &""
 	fallback_action_timer = 0.0
 	if model_pivot and not using_skinned_model:
@@ -836,10 +1151,11 @@ func clear_one_shots() -> void:
 func reset_motion() -> void:
 	has_prev_pos = false
 	smoothed_speed = 0.0
+	smoothed_loco_vec = Vector2.ZERO
 	stride_phase = 0.0
 	clear_one_shots()
 	if using_skinned_model and anim_tree:
-		anim_tree.set(&"parameters/Locomotion/blend_position", 0.0)
+		anim_tree.set(&"parameters/Locomotion/blend_position", Vector2.ZERO)
 		anim_tree.set(&"parameters/LocoTimeScale/scale", 1.0)
 
 static func _find_first_of_type(node: Node, type_name: String) -> Node:

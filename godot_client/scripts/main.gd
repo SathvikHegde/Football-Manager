@@ -5,13 +5,27 @@ const Pitch2DScript = preload("res://scripts/pitch_renderer.gd")
 const Pitch3DScript = preload("res://scripts/pitch_renderer_3d.gd")
 const MatchHUDScript = preload("res://scripts/match_hud.gd")
 const CamRigScript = preload("res://scripts/camera_rig_3d.gd")
+const ReplayDirectorScript = preload("res://scripts/replay_director_3d.gd")
 
 @onready var playback: PlaybackScript = $MatchPlaybackController
+@onready var replay_director: ReplayDirectorScript = $ReplayDirector3D
 @onready var view_container_2d: Node2D = $ViewContainer2D
 @onready var pitch_view: Pitch2DScript = $ViewContainer2D/PitchView
 @onready var view_container_3d: Node3D = $ViewContainer3D
 @onready var pitch_3d: Pitch3DScript = $ViewContainer3D/Pitch3D
 @onready var match_hud: MatchHUDScript = $UI/MatchHUD
+@onready var top_bar_bg: Control = $UI/TopBarBg
+@onready var top_bar: Control = $UI/TopBar
+@onready var bottom_bar: Control = $UI/BottomBar
+@onready var tactical_panel: Control = $UI/TacticalPanel
+@onready var cinema_scorebug: Control = $UI/CinemaScorebug
+@onready var cinema_score_text: Label = $UI/CinemaScorebug/HBox/ScoreText
+@onready var cinema_clock_text: Label = $UI/CinemaScorebug/HBox/ClockText
+@onready var cinema_half_text: Label = $UI/CinemaScorebug/HBox/HalfText
+@onready var replay_badge: Control = $UI/ReplayBadge
+@onready var replay_badge_label: Label = $UI/ReplayBadge/HBox/Label
+@onready var replay_badge_dot: ColorRect = $UI/ReplayBadge/HBox/LiveDot
+@onready var replay_wipe: ColorRect = $UI/ReplayWipe
 
 @onready var play_pause_btn: Button = $UI/BottomBar/PlayPauseButton
 @onready var step_back_btn: Button = $UI/BottomBar/StepBackButton
@@ -33,6 +47,8 @@ const CamRigScript = preload("res://scripts/camera_rig_3d.gd")
 @onready var labels_btn: Button = $UI/TopBar/ViewButtons/LabelsBtn
 @onready var lighting_btn: Button = $UI/TopBar/ViewButtons/LightingBtn
 @onready var quality_option: OptionButton = $UI/TopBar/ViewButtons/QualityOption
+@onready var replay_btn: Button = $UI/TopBar/ViewButtons/ReplayBtn
+@onready var cinema_btn: Button = $UI/TopBar/ViewButtons/CinemaBtn
 @onready var orbit_hint_label: Label = $UI/OrbitHintLabel
 
 @onready var team_option: OptionButton = $UI/TacticalPanel/Margin/VBox/TeamRow/TeamOption
@@ -49,10 +65,12 @@ const CamRigScript = preload("res://scripts/camera_rig_3d.gd")
 @onready var status_label: Label = $UI/TopBar/StatusLabel
 
 var view_buttons: Array[Button] = []
+var cinema_mode_active: bool = false
+var saved_labels_before_cinema: bool = true
 
 func _ready() -> void:
 	print("==================================================")
-	print("Football Manager 3D & 2D Match Viewer (Stage 4.6A)")
+	print("Football Manager 3D & 2D Match Viewer (Stage 4.6C)")
 	print("==================================================")
 
 	view_buttons = [
@@ -68,6 +86,9 @@ func _ready() -> void:
 	_connect_ui_controls()
 
 	playback.setup(view_container_2d, pitch_view, view_container_3d, pitch_3d, match_hud)
+	if replay_director:
+		replay_director.setup(playback.camera_rig_3d, replay_wipe, replay_badge, replay_badge_label, replay_badge_dot)
+		playback.setup_replay_director(replay_director)
 	_setup_graphics_controls()
 	var ok := playback.initialize_engine(12345)
 	if not ok and status_label:
@@ -113,6 +134,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_labels_toggled()
 			KEY_N:
 				_on_weather_cycled(-1 if event.shift_pressed else 1)
+			KEY_G:
+				_on_replay_toggled()
+			KEY_H:
+				toggle_cinema_mode()
+			KEY_ESCAPE:
+				if cinema_mode_active:
+					set_cinema_mode(false)
+				elif replay_director and replay_director.is_active():
+					replay_director.abort_replay(true)
 
 func _connect_playback_signals() -> void:
 	playback.match_loaded.connect(_on_match_loaded)
@@ -167,6 +197,10 @@ func _connect_ui_controls() -> void:
 		labels_btn.pressed.connect(_on_labels_toggled)
 	if lighting_btn:
 		lighting_btn.pressed.connect(func(): _on_weather_cycled(1))
+	if replay_btn:
+		replay_btn.pressed.connect(_on_replay_toggled)
+	if cinema_btn:
+		cinema_btn.pressed.connect(toggle_cinema_mode)
 
 func _on_match_loaded(_seed: int, total_ticks: int, meta: Dictionary) -> void:
 	if scrub_slider:
@@ -180,9 +214,71 @@ func _on_match_loaded(_seed: int, total_ticks: int, meta: Dictionary) -> void:
 			total_ticks, int(meta.get("checkpoint_count", 0))
 		]
 
-func _on_frame_updated(_tick: int, frame_float: float, _hud_state: Dictionary) -> void:
+func _on_frame_updated(tick: int, frame_float: float, hud_state: Dictionary) -> void:
 	if scrub_slider and not playback.is_scrubbing:
 		scrub_slider.set_value_no_signal(floor(frame_float))
+	_update_cinema_scorebug(tick, hud_state)
+
+func _update_cinema_scorebug(tick: int, hud_state: Dictionary) -> void:
+	if cinema_score_text:
+		cinema_score_text.text = "HOME  %d - %d  AWAY" % [
+			int(hud_state.get("score_home", 0)),
+			int(hud_state.get("score_away", 0))
+		]
+	if cinema_clock_text:
+		cinema_clock_text.text = _format_clock(tick)
+	if cinema_half_text:
+		var ps := int(hud_state.get("play_state", 1))
+		if ps == 7:
+			cinema_half_text.text = "FT"
+		elif ps == 6:
+			cinema_half_text.text = "HT"
+		else:
+			cinema_half_text.text = "1H" if int(hud_state.get("half", 1)) == 1 else "2H"
+
+func _on_replay_toggled() -> void:
+	if not replay_director:
+		return
+	var enabled_now := replay_director.toggle_enabled()
+	if replay_btn:
+		replay_btn.set_pressed_no_signal(enabled_now)
+
+func toggle_cinema_mode() -> bool:
+	set_cinema_mode(not cinema_mode_active)
+	return cinema_mode_active
+
+func set_cinema_mode(active: bool) -> void:
+	if cinema_mode_active == active:
+		return
+	cinema_mode_active = active
+	if active:
+		saved_labels_before_cinema = playback.get_3d_labels_visible()
+		playback.set_3d_labels_visible(false)
+	else:
+		playback.set_3d_labels_visible(saved_labels_before_cinema)
+		if labels_btn:
+			labels_btn.set_pressed_no_signal(saved_labels_before_cinema)
+
+	var show_chrome := not active
+	if top_bar_bg:
+		top_bar_bg.visible = show_chrome
+	if top_bar:
+		top_bar.visible = show_chrome
+	if bottom_bar:
+		bottom_bar.visible = show_chrome
+	if tactical_panel:
+		tactical_panel.visible = show_chrome
+	if match_hud:
+		match_hud.visible = show_chrome
+	if orbit_hint_label:
+		orbit_hint_label.visible = show_chrome and (playback.current_view_mode == CamRigScript.CameraMode.FREE_ORBIT)
+	if cinema_scorebug:
+		cinema_scorebug.visible = active
+	if replay_badge:
+		replay_badge.position = Vector2(22.0, 68.0 if active else 94.0)
+
+func is_cinema_mode() -> bool:
+	return cinema_mode_active
 
 func _on_playback_state_changed(playing: bool, _speed: float) -> void:
 	_update_play_pause_text(playing)
@@ -203,11 +299,13 @@ func _on_view_mode_changed(mode: int) -> void:
 		if btn:
 			btn.set_pressed_no_signal(i == mode)
 	if orbit_hint_label:
-		orbit_hint_label.visible = (mode == CamRigScript.CameraMode.FREE_ORBIT)
+		orbit_hint_label.visible = (not cinema_mode_active) and (mode == CamRigScript.CameraMode.FREE_ORBIT)
 	_update_status_banner()
 
 func _on_labels_toggled() -> void:
 	var visible_now := playback.toggle_3d_labels()
+	if cinema_mode_active:
+		saved_labels_before_cinema = visible_now
 	if labels_btn:
 		labels_btn.set_pressed_no_signal(visible_now)
 

@@ -3,6 +3,7 @@ class_name AnimationDirector
 
 signal crowd_excitement_pulsed(intensity: float, duration_sec: float)
 signal goal_celebration_triggered(scorer_slot: int, duration_sec: float)
+signal goal_replay_requested(goal_frame: int, scorer_slot: int, is_away_goal: bool, home_scored: bool)
 signal net_impact_triggered(is_away_goal: bool, pos_3d: Vector3, dir_3d: Vector3, strength: float)
 signal turf_burst_triggered(pos_3d: Vector3, intensity: float)
 signal woodwork_hit_triggered(pos_3d: Vector3)
@@ -38,7 +39,10 @@ const PASS_LEAD_TICKS: int = 4
 const SHOT_LEAD_TICKS: int = 5
 const TACKLE_LEAD_TICKS: int = 4
 const SAVE_LEAD_TICKS: int = 5
+const RECEIVE_LEAD_TICKS: int = 2
 const GOAL_CELEBRATE_DELAY_TICKS: int = 2
+const HEADER_HEIGHT_M: float = 1.25
+const GK_DROPKICK_SPEED_MPS: float = 16.0
 const CELEBRATION_RADIUS_M: float = 15.0
 const GOAL_CROWD_DURATION_SEC: float = 3.2
 const GOAL_CAM_DURATION_SEC: float = 2.0
@@ -106,6 +110,19 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"essential": true,
 				})
 			var net_hit := _resolve_goal_impact(bridge, evt_frame, is_away_goal, Vector2(loc_x, loc_y))
+			# Trigger Goalkeeper Miss frustration reaction on the conceding GK when ball entered inside the frame
+			var conceding_gk := 11 if is_away_goal else 0
+			var goal_ball_h := _sample_ball_height(bridge, evt_frame)
+			if absf(loc_y) <= 3.75 and goal_ball_h <= 2.55:
+				triggers.append({
+					"trigger_tick": evt_frame + 1,
+					"event_tick": evt_tick,
+					"event_type": evt_type,
+					"slot": conceding_gk,
+					"secondary_slot": -1,
+					"action": &"GK_Miss",
+					"essential": false,
+				})
 			atmosphere_triggers.append({
 				"trigger_tick": evt_frame,
 				"event_tick": evt_tick,
@@ -158,26 +175,47 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 
 		match evt_type:
 			EVT_PASS:
-				if absf(loc_y) >= 33.0 and bridge and bridge.has_method("get_frame_data"):
-					var pass_frame: PackedFloat32Array = bridge.get_frame_data(evt_frame)
-					if pass_frame.size() >= 93 and pass_frame[3] > 1.1:
-						continue
+				var pass_ball_h := _sample_peak_ball_height(bridge, evt_frame, 4)
+				if absf(loc_y) >= 33.0 and _sample_ball_height(bridge, evt_frame) > 1.1:
+					continue
+				var pass_action: StringName = &"Pass"
+				if pass_ball_h >= HEADER_HEIGHT_M:
+					pass_action = &"Header"
+				elif primary_slot == 0 or primary_slot == 11:
+					pass_action = &"GK_Pass"
 				triggers.append({
 					"trigger_tick": maxi(0, evt_frame - PASS_LEAD_TICKS),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,
 					"secondary_slot": secondary_slot,
-					"action": &"Pass",
+					"action": pass_action,
 					"essential": false,
 				})
+			EVT_PASS_COMPLETE:
+				var recv_slot := secondary_slot if (secondary_slot >= 0 and secondary_slot < 22) else primary_slot
+				if recv_slot >= 0 and recv_slot < 22:
+					# Sample pre-contact frames because core clamps ball.z on the receive tick
+					var recv_h := _sample_peak_ball_height(bridge, evt_frame, 4)
+					var recv_action: StringName = &"Header" if recv_h >= HEADER_HEIGHT_M else &"Receive"
+					triggers.append({
+						"trigger_tick": maxi(0, evt_frame - RECEIVE_LEAD_TICKS),
+						"event_tick": evt_tick,
+						"event_type": evt_type,
+						"slot": recv_slot,
+						"secondary_slot": primary_slot,
+						"action": recv_action,
+						"essential": false,
+					})
 			EVT_RESTART_RELEASE:
-				var is_throw_release := false
-				if absf(loc_y) >= 33.0 and bridge and bridge.has_method("get_frame_data"):
-					var rel_frame: PackedFloat32Array = bridge.get_frame_data(evt_frame)
-					if rel_frame.size() >= 93 and rel_frame[3] > 0.8:
-						is_throw_release = true
-				var rel_action: StringName = &"GK_Throw" if is_throw_release else &"Pass"
+				var rel_h := _sample_ball_height(bridge, evt_frame)
+				var is_throw_release := (absf(loc_y) >= 33.0 and rel_h > 0.8)
+				var rel_action: StringName = &"Pass"
+				if is_throw_release:
+					rel_action = &"GK_Throw"
+				elif primary_slot == 0 or primary_slot == 11:
+					var rel_speed := _sample_ball_launch_speed(bridge, evt_frame)
+					rel_action = &"GK_DropKick" if rel_speed > GK_DROPKICK_SPEED_MPS else &"GK_Pass"
 				triggers.append({
 					"trigger_tick": maxi(0, evt_frame - PASS_LEAD_TICKS),
 					"event_tick": evt_tick,
@@ -188,13 +226,15 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"essential": false,
 				})
 			EVT_SHOT:
+				var shot_h := _sample_peak_ball_height(bridge, evt_frame, 4)
+				var shot_action: StringName = &"Header" if shot_h >= HEADER_HEIGHT_M else &"Shoot"
 				triggers.append({
 					"trigger_tick": maxi(0, evt_frame - SHOT_LEAD_TICKS),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,
 					"secondary_slot": secondary_slot,
-					"action": &"Shoot",
+					"action": shot_action,
 					"essential": true,
 				})
 				atmosphere_triggers.append({
@@ -219,6 +259,17 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"action": &"Tackle",
 					"essential": false,
 				})
+				# Trigger Trip -> StandingUp on dispossessed ball carrier (non-essential, skipped > 4x)
+				if secondary_slot >= 0 and secondary_slot < 22 and secondary_slot != primary_slot:
+					triggers.append({
+						"trigger_tick": evt_frame + 1,
+						"event_tick": evt_tick,
+						"event_type": evt_type,
+						"slot": secondary_slot,
+						"secondary_slot": primary_slot,
+						"action": &"Trip",
+						"essential": false,
+					})
 				atmosphere_triggers.append({
 					"trigger_tick": evt_frame,
 					"event_tick": evt_tick,
@@ -232,14 +283,15 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"fx_strength": 0.85,
 				})
 			EVT_SAVE:
-				var dive_action := _resolve_gk_dive_side(bridge, evt_tick, primary_slot)
+				var caught_owner := _sample_ball_owner(bridge, evt_frame + 2)
+				var save_action: StringName = &"GK_Catch" if (caught_owner == primary_slot) else _resolve_gk_dive_side(bridge, evt_tick, primary_slot)
 				triggers.append({
 					"trigger_tick": maxi(0, evt_frame - SAVE_LEAD_TICKS),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,
 					"secondary_slot": secondary_slot,
-					"action": dive_action,
+					"action": save_action,
 					"essential": true,
 				})
 				atmosphere_triggers.append({
@@ -259,6 +311,45 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 	triggers.sort_custom(sort_fn)
 	atmosphere_triggers.sort_custom(sort_fn)
 	reset_cursor(0)
+
+func _sample_ball_height(bridge: Node, frame_idx: int) -> float:
+	if not bridge or not bridge.has_method("get_frame_data"):
+		return 0.0
+	var f: PackedFloat32Array = bridge.get_frame_data(maxi(0, frame_idx))
+	return float(f[3]) if f.size() >= 93 else 0.0
+
+func _sample_peak_ball_height(bridge: Node, frame_idx: int, lookback_frames: int = 4) -> float:
+	if not bridge or not bridge.has_method("get_frame_data"):
+		return 0.0
+	var peak := 0.0
+	var start_idx := maxi(0, frame_idx - lookback_frames)
+	for i in range(start_idx, frame_idx + 1):
+		var f: PackedFloat32Array = bridge.get_frame_data(i)
+		if f.size() >= 93:
+			peak = maxf(peak, float(f[3]))
+	return peak
+
+func _sample_ball_owner(bridge: Node, frame_idx: int) -> int:
+	if not bridge or not bridge.has_method("get_frame_data"):
+		return -1
+	var f: PackedFloat32Array = bridge.get_frame_data(maxi(0, frame_idx))
+	return int(round(f[4])) if f.size() >= 93 else -1
+
+func _sample_ball_launch_speed(bridge: Node, evt_frame: int) -> float:
+	if not bridge or not bridge.has_method("get_frame_data"):
+		return 0.0
+	var peak := 0.0
+	for off in range(0, 4):
+		var fa: PackedFloat32Array = bridge.get_frame_data(maxi(0, evt_frame + off))
+		var fb: PackedFloat32Array = bridge.get_frame_data(maxi(0, evt_frame + off + 1))
+		if fa.size() < 93 or fb.size() < 93:
+			continue
+		var pa := Vector3(fa[1], fa[2], fa[3])
+		var pb := Vector3(fb[1], fb[2], fb[3])
+		var dist := pa.distance_to(pb)
+		if dist <= 6.0:
+			peak = maxf(peak, dist / 0.05)
+	return peak
 
 func _resolve_goal_impact(bridge: Node, evt_frame: int, is_away_goal: bool, loc_sim: Vector2) -> Dictionary:
 	var sign_x := 1.0 if is_away_goal else -1.0
@@ -398,8 +489,10 @@ func process_tick(
 		var fx_kind: StringName = atrig.get("fx_kind", &"")
 		if fx_kind == &"goal":
 			var is_away := bool(atrig["is_away_goal"])
+			var home_sc := bool(atrig["home_scored"])
 			emit_signal("net_impact_triggered", is_away, atrig["net_pos"], atrig["net_dir"], float(atrig["net_strength"]))
-			emit_signal("goal_pyro_triggered", is_away, bool(atrig["home_scored"]))
+			emit_signal("goal_pyro_triggered", is_away, home_sc)
+			emit_signal("goal_replay_requested", atrig_tick, int(atrig["slot"]), is_away, home_sc)
 		elif fx_kind == &"woodwork":
 			var ww_away := bool(atrig["is_away_goal"])
 			emit_signal("net_impact_triggered", ww_away, atrig["net_pos"], atrig["net_dir"], float(atrig["net_strength"]))

@@ -1,16 +1,52 @@
-[gd_scene load_steps=6 format=3 uid="uid://b8yfq3c4main"]
+[gd_scene load_steps=9 format=3 uid="uid://b8yfq3c4main"]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="PackedScene" uid="uid://c7w3pitchview" path="res://scenes/pitch_view.tscn" id="2_pitch"]
 [ext_resource type="Script" path="res://scripts/match_hud.gd" id="3_hud"]
 [ext_resource type="Script" path="res://scripts/match_playback_controller.gd" id="4_playback"]
 [ext_resource type="PackedScene" path="res://scenes/pitch_3d.tscn" id="5_pitch3d"]
+[ext_resource type="Script" path="res://scripts/replay_director_3d.gd" id="6_replay"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_scorebug"]
+bg_color = Color(0.05, 0.07, 0.11, 0.84)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.32, 0.42, 0.58, 0.55)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+content_margin_left = 10.0
+content_margin_top = 6.0
+content_margin_right = 10.0
+content_margin_bottom = 6.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_replay_pill"]
+bg_color = Color(0.08, 0.09, 0.13, 0.90)
+border_width_left = 2
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.95, 0.24, 0.24, 0.90)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+content_margin_left = 12.0
+content_margin_top = 5.0
+content_margin_right = 14.0
+content_margin_bottom = 5.0
 
 [node name="Main" type="Node"]
 script = ExtResource("1_main")
 
 [node name="MatchPlaybackController" type="Node" parent="."]
 script = ExtResource("4_playback")
+
+[node name="ReplayDirector3D" type="Node" parent="."]
+script = ExtResource("6_replay")
 
 [node name="ViewContainer2D" type="Node2D" parent="."]
 visible = false
@@ -41,12 +77,12 @@ offset_top = 8.0
 offset_right = -20.0
 offset_bottom = 42.0
 grow_horizontal = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 6
 
 [node name="TitleLabel" type="Label" parent="UI/TopBar"]
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 0.85, 0.2, 1)
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 16
 text = "FOOTBALL MANAGER"
 vertical_alignment = 1
 
@@ -54,8 +90,8 @@ vertical_alignment = 1
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(0.7, 0.7, 0.7, 1)
-theme_override_font_sizes/font_size = 13
-text = "Stage 4.6A: Ultra Graphics"
+theme_override_font_sizes/font_size = 12
+text = "Stage 4.6C: Ultra Graphics"
 vertical_alignment = 1
 clip_text = true
 
@@ -116,26 +152,42 @@ theme_override_font_sizes/font_size = 12
 text = "N Day"
 
 [node name="QualityOption" type="OptionButton" parent="UI/TopBar/ViewButtons"]
-custom_minimum_size = Vector2(68, 0)
+custom_minimum_size = Vector2(64, 0)
 layout_mode = 2
 focus_mode = 0
 tooltip_text = "Graphics Quality Preset (saved automatically)"
 theme_override_font_sizes/font_size = 12
 
+[node name="ReplayBtn" type="Button" parent="UI/TopBar/ViewButtons"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Toggle Auto Slow-Mo Goal Replay (G)"
+theme_override_font_sizes/font_size = 12
+toggle_mode = true
+button_pressed = true
+text = "G Rep"
+
+[node name="CinemaBtn" type="Button" parent="UI/TopBar/ViewButtons"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Toggle Cinema Broadcast Mode (H)"
+theme_override_font_sizes/font_size = 12
+text = "H TV"
+
 [node name="TickLabel" type="Label" parent="UI/TopBar"]
-custom_minimum_size = Vector2(150, 0)
+custom_minimum_size = Vector2(132, 0)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.9, 0.9, 0.9, 1)
-theme_override_font_sizes/font_size = 14
+theme_override_font_sizes/font_size = 12
 text = "Tick: 0 / 108000"
 horizontal_alignment = 1
 vertical_alignment = 1
 
 [node name="FpsLabel" type="Label" parent="UI/TopBar"]
-custom_minimum_size = Vector2(65, 0)
+custom_minimum_size = Vector2(58, 0)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.6, 0.8, 1, 1)
-theme_override_font_sizes/font_size = 14
+theme_override_font_sizes/font_size = 12
 text = "60 FPS"
 horizontal_alignment = 2
 vertical_alignment = 1
@@ -463,3 +515,99 @@ max_value = 107999.0
 custom_minimum_size = Vector2(110, 0)
 layout_mode = 2
 selected = 0
+
+[node name="CinemaScorebug" type="PanelContainer" parent="UI"]
+visible = false
+offset_left = 22.0
+offset_top = 18.0
+offset_right = 338.0
+offset_bottom = 58.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_scorebug")
+
+[node name="HBox" type="HBoxContainer" parent="UI/CinemaScorebug"]
+layout_mode = 2
+theme_override_constants/separation = 10
+alignment = 1
+
+[node name="HomeStrip" type="ColorRect" parent="UI/CinemaScorebug/HBox"]
+custom_minimum_size = Vector2(5, 22)
+layout_mode = 2
+color = Color(0.117647, 0.533333, 0.898039, 1)
+
+[node name="ScoreText" type="Label" parent="UI/CinemaScorebug/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.98, 1, 1)
+theme_override_font_sizes/font_size = 15
+text = "HOME  0 - 0  AWAY"
+vertical_alignment = 1
+
+[node name="AwayStrip" type="ColorRect" parent="UI/CinemaScorebug/HBox"]
+custom_minimum_size = Vector2(5, 22)
+layout_mode = 2
+color = Color(0.898039, 0.223529, 0.207843, 1)
+
+[node name="VSep" type="VSeparator" parent="UI/CinemaScorebug/HBox"]
+layout_mode = 2
+
+[node name="ClockText" type="Label" parent="UI/CinemaScorebug/HBox"]
+custom_minimum_size = Vector2(48, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.32, 1, 0.58, 1)
+theme_override_font_sizes/font_size = 15
+text = "00:00"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="HalfText" type="Label" parent="UI/CinemaScorebug/HBox"]
+custom_minimum_size = Vector2(26, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.84, 0.3, 1)
+theme_override_font_sizes/font_size = 12
+text = "1H"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="HintText" type="Label" parent="UI/CinemaScorebug/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.68, 0.74, 0.82, 0.72)
+theme_override_font_sizes/font_size = 11
+text = "H"
+vertical_alignment = 1
+
+[node name="ReplayBadge" type="PanelContainer" parent="UI"]
+visible = false
+offset_left = 22.0
+offset_top = 94.0
+offset_right = 278.0
+offset_bottom = 128.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_replay_pill")
+
+[node name="HBox" type="HBoxContainer" parent="UI/ReplayBadge"]
+layout_mode = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="LiveDot" type="ColorRect" parent="UI/ReplayBadge/HBox"]
+custom_minimum_size = Vector2(10, 10)
+layout_mode = 2
+size_flags_vertical = 4
+color = Color(1, 0.22, 0.22, 1)
+
+[node name="Label" type="Label" parent="UI/ReplayBadge/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.98, 0.99, 1, 1)
+theme_override_font_sizes/font_size = 13
+text = "REPLAY  •  SHOT 0 km/h"
+vertical_alignment = 1
+
+[node name="ReplayWipe" type="ColorRect" parent="UI"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.03, 0.06, 0.12, 0)

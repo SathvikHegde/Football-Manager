@@ -1,6 +1,8 @@
 extends Node3D
 class_name PitchRenderer3D
 
+signal goal_replay_requested(goal_frame: int, scorer_slot: int, is_away_goal: bool, home_scored: bool)
+
 const PLAYER_SCENE: PackedScene = preload("res://scenes/player_3d.tscn")
 const PlayerVisScript = preload("res://scripts/player_visual_3d.gd")
 const CamRigScript = preload("res://scripts/camera_rig_3d.gd")
@@ -13,6 +15,7 @@ const BALL_RADIUS: float = 0.11
 
 @onready var world_env: WorldEnvironment = $WorldEnvironment
 @onready var sun_light: DirectionalLight3D = $DirectionalLight3D
+@onready var surround_ground: MeshInstance3D = $SurroundGround
 @onready var pitch_surface: MeshInstance3D = $PitchSurface
 @onready var home_goal: Node3D = $Goals/HomeGoal
 @onready var away_goal: Node3D = $Goals/AwayGoal
@@ -50,6 +53,11 @@ func _ready() -> void:
 	if ball_shadow and ball_shadow.get_active_material(0) is ShaderMaterial:
 		ball_shadow_mat = ball_shadow.get_active_material(0) as ShaderMaterial
 
+	if surround_ground and stadium and stadium.has_method("get_tarmac_material"):
+		var t_mat: Material = stadium.get_tarmac_material()
+		if t_mat:
+			surround_ground.material_override = t_mat
+
 	if fx_manager:
 		fx_manager.setup(home_goal, away_goal)
 
@@ -63,6 +71,8 @@ func _ready() -> void:
 			animation_director.crowd_excitement_pulsed.connect(_on_crowd_excitement_pulsed)
 		if not animation_director.goal_celebration_triggered.is_connected(_on_goal_celebration_triggered):
 			animation_director.goal_celebration_triggered.connect(_on_goal_celebration_triggered)
+		if not animation_director.goal_replay_requested.is_connected(_on_goal_replay_requested):
+			animation_director.goal_replay_requested.connect(_on_goal_replay_requested)
 		if not animation_director.net_impact_triggered.is_connected(_on_net_impact_triggered):
 			animation_director.net_impact_triggered.connect(_on_net_impact_triggered)
 		if not animation_director.turf_burst_triggered.is_connected(_on_turf_burst_triggered):
@@ -83,6 +93,9 @@ func _on_crowd_excitement_pulsed(intensity: float, duration_sec: float) -> void:
 func _on_goal_celebration_triggered(scorer_slot: int, duration_sec: float) -> void:
 	if camera_rig:
 		camera_rig.trigger_goal_celebration(scorer_slot, duration_sec)
+
+func _on_goal_replay_requested(goal_frame: int, scorer_slot: int, is_away_goal: bool, home_scored: bool) -> void:
+	emit_signal("goal_replay_requested", goal_frame, scorer_slot, is_away_goal, home_scored)
 
 func _on_net_impact_triggered(is_away_goal: bool, pos_3d: Vector3, dir_3d: Vector3, strength: float) -> void:
 	if fx_manager:
@@ -144,7 +157,15 @@ func _apply_quality_to_subsystems() -> void:
 		fx_manager.apply_quality_config(cfg)
 	if weather_controller:
 		weather_controller.apply_quality_config(cfg)
+	if camera_rig and camera_rig.has_method("set_dof_enabled"):
+		camera_rig.set_dof_enabled(bool(cfg.get("dof_enabled", true)))
+	if stadium and stadium.has_method("apply_quality_config"):
+		stadium.apply_quality_config(cfg)
 	_update_contact_shadows(weather_controller.get_surface_wetness() if weather_controller else 0.0)
+
+func update_scoreboard(score_home: int, score_away: int, tick: int, half_num: int, play_state_id: int) -> void:
+	if stadium and stadium.has_method("update_scoreboard"):
+		stadium.update_scoreboard(score_home, score_away, tick, half_num, play_state_id)
 
 func set_quality_preset(preset: int, persist: bool = true) -> int:
 	if not graphics_settings:
@@ -178,6 +199,9 @@ func set_labels_visible(p_visible: bool) -> void:
 			p_node.set_label_visible(p_visible)
 	if ball_carrier_label:
 		ball_carrier_label.visible = p_visible
+
+func get_labels_visible() -> bool:
+	return labels_visible
 
 func toggle_labels_visible() -> bool:
 	set_labels_visible(not labels_visible)
@@ -244,7 +268,8 @@ func update_frame_data(
 	p_is_playing: bool = true,
 	p_ball_teleported: bool = false,
 	p_play_state: int = 1,
-	p_ball_speed: float = 0.0
+	p_ball_speed: float = 0.0,
+	p_velocities: Array[Vector3] = []
 ) -> void:
 	var dt: float = clampf(get_process_delta_time(), 0.001, 0.1)
 	var ball_3d := Vector3(p_ball_pos.x, maxf(0.0, p_ball_pos.z) + BALL_RADIUS, -p_ball_pos.y)
@@ -282,10 +307,12 @@ func update_frame_data(
 	var centroid := Vector3.ZERO
 	var outfield_count: int = 0
 	var has_speeds := (p_speeds.size() >= 22)
+	var has_vels := (p_velocities.size() >= 22)
 	for i in range(min(22, player_nodes.size())):
 		var p_3d := Vector3(p_positions[i].x, 0.0, -p_positions[i].y)
 		var p_node := player_nodes[i]
 		var inst_speed := p_speeds[i] if has_speeds else -1.0
+		var vel_3d := p_velocities[i] if has_vels else Vector3.INF
 		p_node.update_motion(
 			dt,
 			p_3d,
@@ -293,7 +320,8 @@ func update_frame_data(
 			inst_speed,
 			p_playback_speed,
 			p_is_playing,
-			p_discontinuous
+			p_discontinuous,
+			vel_3d
 		)
 		if i != 0 and i != 11:
 			centroid += p_3d

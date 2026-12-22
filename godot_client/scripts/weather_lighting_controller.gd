@@ -31,10 +31,10 @@ const CONE_SHADER: Shader = preload("res://shaders/floodlight_cone.gdshader")
 const GraphicsSettingsScript = preload("res://scripts/graphics_settings_3d.gd")
 
 const TOWER_POSITIONS: Array[Vector3] = [
-	Vector3(-68.0, 34.0, -49.0),
-	Vector3(68.0, 34.0, -49.0),
-	Vector3(-68.0, 34.0, 49.0),
-	Vector3(68.0, 34.0, 49.0),
+	Vector3(-84.7, 41.0, -64.7),
+	Vector3(84.7, 41.0, -64.7),
+	Vector3(-84.7, 41.0, 64.7),
+	Vector3(84.7, 41.0, 64.7),
 ]
 
 const PRESET_PARAMS: Dictionary = {
@@ -273,18 +273,26 @@ func _build_floodlight_cones() -> void:
 	cone_meshes.clear()
 	cone_mats.clear()
 
-	var cone_height := 80.0
+	var cone_height := 92.0
 	var mesh := CylinderMesh.new()
-	mesh.top_radius = 2.8
-	mesh.bottom_radius = 27.0
+	mesh.top_radius = 3.2
+	mesh.bottom_radius = 29.0
 	mesh.height = cone_height
 	mesh.radial_segments = 24
 	mesh.rings = 1
 	mesh.cap_top = false
 	mesh.cap_bottom = false
 
-	for i in range(TOWER_POSITIONS.size()):
-		var origin := TOWER_POSITIONS[i]
+	var lamp_positions: Array[Vector3] = TOWER_POSITIONS
+	if stadium and stadium.has_method("get_floodlight_lamp_positions"):
+		var queried: Array = stadium.get_floodlight_lamp_positions()
+		if queried.size() >= 4:
+			lamp_positions = []
+			for qp in queried:
+				lamp_positions.append(qp as Vector3)
+
+	for i in range(lamp_positions.size()):
+		var origin := lamp_positions[i]
 		# Aim slightly toward the opposite midfield zone for crisp overlapping stadium shafts
 		var target := Vector3(-signf(origin.x) * 6.0, 0.0, -signf(origin.z) * 4.0)
 		var dir := (target - origin).normalized()
@@ -436,6 +444,10 @@ func _apply_current_state(rebake_probe: bool) -> void:
 			stadium.set_floodlight_power(fl_power, evening_look)
 		elif stadium.has_method("set_evening_mode"):
 			stadium.set_evening_mode(evening_look)
+		if stadium.has_method("set_weather_wind"):
+			stadium.set_weather_wind(float(p["net_wind"]))
+		if stadium.has_method("set_night_factor"):
+			stadium.set_night_factor(1.0 if bool(p["is_night"]) else 0.0)
 
 	var cone_int := float(p["cone_intensity"])
 	var cone_col: Color = p["cone_color"]

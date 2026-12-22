@@ -9,6 +9,8 @@ enum CameraMode {
 	CLASSIC_2D = 4,
 }
 
+const GraphicsSettingsScript = preload("res://scripts/graphics_settings_3d.gd")
+
 @onready var camera: Camera3D = $Camera3D
 
 var current_mode: CameraMode = CameraMode.BROADCAST
@@ -19,6 +21,15 @@ var behind_goal_side: int = 1
 var current_cam_pos: Vector3 = Vector3(0.0, 22.0, 38.0)
 var current_look_target: Vector3 = Vector3.ZERO
 var current_fov: float = 38.0
+
+# Bokeh Depth-of-Field state (enabled strictly during goal celebration / tight replay on High/Ultra)
+var cam_attrs: CameraAttributesPractical = null
+var dof_allowed_by_quality: bool = true
+
+# Slow-mo goal replay camera override
+var replay_cam_active: bool = false
+var replay_use_behind_goal: bool = true
+var replay_goal_side: int = 1
 
 # Goal celebration focus state
 const PLAY_STATE_GOAL_SCORED: int = 5
@@ -44,7 +55,36 @@ var shake_amplitude: float = 0.0
 var shake_phase: float = 0.0
 
 func _ready() -> void:
+	if camera:
+		cam_attrs = CameraAttributesPractical.new()
+		cam_attrs.dof_blur_near_enabled = false
+		cam_attrs.dof_blur_far_enabled = false
+		cam_attrs.dof_blur_far_distance = 32.0
+		cam_attrs.dof_blur_far_transition = 8.0
+		cam_attrs.dof_blur_amount = 0.095
+		camera.attributes = cam_attrs
 	set_mode(CameraMode.BROADCAST, true)
+
+func set_dof_enabled(enabled: bool) -> void:
+	dof_allowed_by_quality = enabled
+	_update_dof_attributes()
+
+func set_replay_camera(active: bool, is_away_goal: bool = true, use_behind_goal: bool = true) -> void:
+	replay_cam_active = active
+	replay_goal_side = 1 if is_away_goal else -1
+	replay_use_behind_goal = use_behind_goal
+	if active:
+		cancel_celebration()
+		cancel_shake()
+		snap_to_target()
+	else:
+		_update_dof_attributes()
+
+func is_replay_camera_active() -> bool:
+	return replay_cam_active
+
+func is_dof_currently_active() -> bool:
+	return cam_attrs != null and cam_attrs.dof_blur_far_enabled
 
 func is_3d_mode() -> bool:
 	return current_mode != CameraMode.CLASSIC_2D
@@ -121,6 +161,7 @@ func set_mode(mode: CameraMode, should_snap: bool = true) -> void:
 	var prev_mode := current_mode
 	current_mode = mode
 	is_orbit_dragging = false
+	replay_cam_active = false
 	cancel_celebration()
 	cancel_shake()
 
@@ -183,7 +224,7 @@ func _process(delta: float) -> void:
 		if shake_timer <= 0.0:
 			shake_amplitude = 0.0
 
-	if current_mode == CameraMode.FREE_ORBIT:
+	if current_mode == CameraMode.FREE_ORBIT and not replay_cam_active:
 		_process_orbit_pan(delta)
 		var desired_orbit := _compute_desired_camera()
 		var orbit_alpha := 1.0 - exp(-16.0 * delta)
@@ -195,7 +236,7 @@ func _process(delta: float) -> void:
 
 	var desired := _compute_desired_camera()
 	var pos_alpha := 1.0 - exp(-4.5 * delta)
-	var look_alpha := 1.0 - exp(-6.0 * delta)
+	var look_alpha := 1.0 - exp((-9.0 if replay_cam_active else -6.0) * delta)
 	var fov_alpha := 1.0 - exp(-4.0 * delta)
 
 	current_cam_pos = current_cam_pos.lerp(desired["pos"], pos_alpha)
@@ -243,6 +284,27 @@ func _process_orbit_pan(delta: float) -> void:
 	orbit_target.y = 0.0
 
 func _compute_desired_camera() -> Dictionary:
+	if replay_cam_active:
+		var side_r := float(replay_goal_side)
+		var focus_r := Vector3(
+			clampf(target_ball_pos.x, -53.8, 53.8),
+			clampf(target_ball_pos.y, 0.75, 2.5),
+			clampf(target_ball_pos.z, -24.0, 24.0)
+		)
+		if replay_use_behind_goal:
+			# Alternate attacking-end elevated corner angle clear of goal frame, net, and ad boards
+			var pos_r := Vector3(side_r * 58.6, 5.8, 8.8)
+			var dist_box := absf(target_ball_pos.x - side_r * 52.5)
+			var fov_r := lerpf(32.0, 42.0, clampf(dist_box / 26.0, 0.0, 1.0))
+			return {"pos": pos_r, "look": focus_r, "fov": fov_r}
+		# Low tight Broadcast track when user was already watching from Behind Goal
+		var low_pos := Vector3(
+			clampf(focus_r.x * 0.90 - side_r * 4.0, -44.0, 44.0),
+			6.8,
+			clampf(focus_r.z + 19.5, 14.0, 34.0)
+		)
+		return {"pos": low_pos, "look": focus_r, "fov": 28.0}
+
 	match current_mode:
 		CameraMode.BROADCAST:
 			if celebration_active:
@@ -317,3 +379,19 @@ func _apply_camera_transform() -> void:
 	camera.fov = current_fov
 	if final_pos.distance_squared_to(final_look) > 0.001:
 		camera.look_at(final_look, Vector3.UP)
+	_update_dof_attributes()
+
+func _update_dof_attributes() -> void:
+	if not cam_attrs:
+		return
+	var headless := GraphicsSettingsScript.is_headless()
+	var want_dof := dof_allowed_by_quality and (not headless) and (celebration_active or replay_cam_active) and (current_mode != CameraMode.CLASSIC_2D)
+	if not want_dof:
+		cam_attrs.dof_blur_far_enabled = false
+		return
+	var focus_pt := celebration_scorer_pos if celebration_active else target_ball_pos
+	var dist_to_focus := current_cam_pos.distance_to(focus_pt)
+	cam_attrs.dof_blur_far_enabled = true
+	cam_attrs.dof_blur_far_distance = maxf(6.0, dist_to_focus + 6.0)
+	cam_attrs.dof_blur_far_transition = 8.0
+	cam_attrs.dof_blur_amount = 0.095 if celebration_active else 0.085

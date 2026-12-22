@@ -11,6 +11,7 @@ const CamRigScript = preload("res://scripts/camera_rig_3d.gd")
 const Pitch2DScript = preload("res://scripts/pitch_renderer.gd")
 const Pitch3DScript = preload("res://scripts/pitch_renderer_3d.gd")
 const MatchHUDScript = preload("res://scripts/match_hud.gd")
+const ReplayDirectorScript = preload("res://scripts/replay_director_3d.gd")
 
 const SPEED_MULTIPLIERS: Array[float] = [1.0, 2.0, 4.0, 8.0, 16.0]
 
@@ -21,6 +22,7 @@ var view_container_3d: Node3D = null
 var pitch_3d: Pitch3DScript = null
 var camera_rig_3d: CamRigScript = null
 var match_hud: MatchHUDScript = null
+var replay_director: ReplayDirectorScript = null
 
 var current_seed: int = 12345
 var total_frames: int = 108000
@@ -35,17 +37,20 @@ var pos_arr: Array[Vector2] = []
 var facing_arr: Array[float] = []
 var stamina_arr: Array[float] = []
 var speed_arr: Array[float] = []
+var vel_arr: Array[Vector3] = []
 
 func _init() -> void:
 	pos_arr.resize(22)
 	facing_arr.resize(22)
 	stamina_arr.resize(22)
 	speed_arr.resize(22)
+	vel_arr.resize(22)
 	for i in range(22):
 		pos_arr[i] = Vector2.ZERO
 		facing_arr[i] = 0.0
 		stamina_arr[i] = 1.0
 		speed_arr[i] = 0.0
+		vel_arr[i] = Vector3.ZERO
 
 func setup(
 	p_view_2d: Node2D,
@@ -61,6 +66,52 @@ func setup(
 	match_hud = p_hud
 	if pitch_3d:
 		camera_rig_3d = pitch_3d.get_node_or_null("CameraRig3D") as CamRigScript
+		if not pitch_3d.goal_replay_requested.is_connected(_on_goal_replay_requested):
+			pitch_3d.goal_replay_requested.connect(_on_goal_replay_requested)
+
+func setup_replay_director(p_replay_dir: ReplayDirectorScript) -> void:
+	replay_director = p_replay_dir
+	if not replay_director:
+		return
+	if not replay_director.replay_frame_requested.is_connected(_on_replay_frame_requested):
+		replay_director.replay_frame_requested.connect(_on_replay_frame_requested)
+	if not replay_director.replay_finished.is_connected(_on_replay_finished):
+		replay_director.replay_finished.connect(_on_replay_finished)
+
+func _on_goal_replay_requested(goal_frame: int, _scorer_slot: int, is_away_goal: bool, _home_scored: bool) -> void:
+	if not replay_director or is_scrubbing:
+		return
+	replay_director.notify_goal_scored(
+		goal_frame,
+		is_away_goal,
+		total_frames,
+		current_view_mode,
+		playback_speed,
+		is_playing,
+		bridge,
+		CamRigScript.CameraMode.CLASSIC_2D,
+		CamRigScript.CameraMode.BEHIND_GOAL
+	)
+
+func _on_replay_frame_requested(frame_float: float, discontinuous: bool, r_speed: float) -> void:
+	_update_views_for_frame(frame_float, discontinuous, r_speed, true)
+
+func _on_replay_finished(return_tick: int, saved_mode: int, saved_speed: float, saved_playing: bool) -> void:
+	current_view_mode = saved_mode
+	playback_speed = saved_speed
+	is_playing = saved_playing
+	current_frame_float = float(clampi(return_tick, 0, maxi(0, total_frames - 1)))
+	last_dispatched_tick = -1
+	if pitch_3d:
+		pitch_3d.reset_motion_state(int(current_frame_float))
+	if camera_rig_3d:
+		camera_rig_3d.set_mode(saved_mode, true)
+	emit_signal("playback_state_changed", is_playing, playback_speed)
+	_update_views_for_frame(current_frame_float, true)
+
+func abort_replay_if_active() -> void:
+	if replay_director and replay_director.get_state() != ReplayDirectorScript.ReplayState.IDLE:
+		replay_director.abort_replay(true)
 
 func initialize_engine(initial_seed: int = 12345) -> bool:
 	current_seed = initial_seed
@@ -77,6 +128,14 @@ func initialize_engine(initial_seed: int = 12345) -> bool:
 	return false
 
 func _process(delta: float) -> void:
+	if replay_director and replay_director.is_active():
+		replay_director.step(delta)
+		return
+	if replay_director and replay_director.get_state() == ReplayDirectorScript.ReplayState.WAIT_CELEBRATION:
+		if is_playing and not is_scrubbing:
+			replay_director.step(delta)
+			if replay_director.is_active():
+				return
 	if is_playing and not is_scrubbing and total_frames > 0:
 		current_frame_float += delta * 20.0 * playback_speed
 		if current_frame_float >= float(total_frames - 1):
@@ -94,6 +153,8 @@ func run_new_match(seed: int) -> void:
 	total_frames = bridge.get_total_ticks()
 	current_frame_float = 0.0
 	last_dispatched_tick = -1
+	if replay_director:
+		replay_director.reset_match()
 	if pitch_3d:
 		pitch_3d.refresh_events(bridge)
 		pitch_3d.reset_motion_state(0)
@@ -127,26 +188,32 @@ func get_status_summary() -> Dictionary:
 	}
 
 func toggle_play_pause() -> void:
+	abort_replay_if_active()
 	is_playing = not is_playing
 	emit_signal("playback_state_changed", is_playing, playback_speed)
 
 func set_playing(playing: bool) -> void:
+	abort_replay_if_active()
 	is_playing = playing
 	emit_signal("playback_state_changed", is_playing, playback_speed)
 
 func step_back() -> void:
+	abort_replay_if_active()
 	is_playing = false
 	current_frame_float = maxf(0.0, floor(current_frame_float) - 1.0)
 	emit_signal("playback_state_changed", is_playing, playback_speed)
 	_update_views_for_frame(current_frame_float, true)
 
 func step_forward() -> void:
+	abort_replay_if_active()
 	is_playing = false
 	current_frame_float = minf(float(max(0, total_frames - 1)), floor(current_frame_float) + 1.0)
 	emit_signal("playback_state_changed", is_playing, playback_speed)
 	_update_views_for_frame(current_frame_float, false)
 
 func restart() -> void:
+	if replay_director:
+		replay_director.reset_match()
 	current_frame_float = 0.0
 	last_dispatched_tick = -1
 	is_playing = true
@@ -156,25 +223,32 @@ func restart() -> void:
 	_update_views_for_frame(0.0, true)
 
 func start_next_seed() -> void:
+	if replay_director:
+		replay_director.reset_match()
 	run_new_match(current_seed + 1)
 	is_playing = true
 	emit_signal("playback_state_changed", is_playing, playback_speed)
 
 func set_speed_index(idx: int) -> void:
+	abort_replay_if_active()
 	var clamped_idx := clampi(idx, 0, SPEED_MULTIPLIERS.size() - 1)
 	playback_speed = SPEED_MULTIPLIERS[clamped_idx]
 	emit_signal("playback_state_changed", is_playing, playback_speed)
 
 func set_scrubbing(scrubbing: bool) -> void:
+	if scrubbing:
+		abort_replay_if_active()
 	is_scrubbing = scrubbing
 
 func scrub_to_frame(value: float) -> void:
+	abort_replay_if_active()
 	current_frame_float = clampf(value, 0.0, float(max(0, total_frames - 1)))
 	_update_views_for_frame(current_frame_float, true)
 
 func jump_to_tick(target_tick: int) -> void:
 	if total_frames <= 0:
 		return
+	abort_replay_if_active()
 	var clamped := clampi(target_tick, 0, total_frames - 1)
 	current_frame_float = float(clamped)
 	_update_views_for_frame(current_frame_float, true)
@@ -182,6 +256,8 @@ func jump_to_tick(target_tick: int) -> void:
 func apply_rollback(team_id: int, formation_id: int, def_line: float, pressing: float) -> Dictionary:
 	if not bridge or total_frames <= 0:
 		return {}
+	if replay_director:
+		replay_director.reset_match()
 	var target_tick := get_current_tick()
 	bridge.apply_tactical_change(team_id, formation_id, def_line, pressing)
 	bridge.rollback_and_resimulate(target_tick)
@@ -208,6 +284,7 @@ func apply_rollback(team_id: int, formation_id: int, def_line: float, pressing: 
 	}
 
 func set_view_mode(mode: int) -> void:
+	abort_replay_if_active()
 	current_view_mode = clampi(mode, CamRigScript.CameraMode.BROADCAST, CamRigScript.CameraMode.CLASSIC_2D)
 	var is_2d := (current_view_mode == CamRigScript.CameraMode.CLASSIC_2D)
 	if view_container_2d:
@@ -222,6 +299,13 @@ func set_view_mode(mode: int) -> void:
 func cycle_view_mode() -> void:
 	var next_mode := (current_view_mode + 1) % 5
 	set_view_mode(next_mode)
+
+func set_3d_labels_visible(visible_now: bool) -> void:
+	if pitch_3d:
+		pitch_3d.set_labels_visible(visible_now)
+
+func get_3d_labels_visible() -> bool:
+	return pitch_3d.get_labels_visible() if pitch_3d else true
 
 func toggle_3d_labels() -> bool:
 	if pitch_3d:
@@ -253,10 +337,12 @@ func get_quality_preset() -> int:
 		return pitch_3d.get_quality_preset()
 	return 2
 
-func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> void:
+func _update_views_for_frame(frame_val: float, force_discontinuous: bool, speed_override: float = -1.0, is_replay_pass: bool = false) -> void:
 	if total_frames <= 0 or not bridge:
 		return
 
+	var eff_speed := speed_override if speed_override > 0.0 else playback_speed
+	var eff_playing := true if is_replay_pass else is_playing
 	var clamped_frame := clampf(frame_val, 0.0, float(total_frames - 1))
 	var t_floor := int(floor(clamped_frame))
 	var t_ceil := mini(t_floor + 1, total_frames - 1)
@@ -279,6 +365,7 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 			facing_arr[i] = data_a[base + 2]
 			stamina_arr[i] = data_a[base + 3]
 			speed_arr[i] = 0.0
+			vel_arr[i] = Vector3.ZERO
 	else:
 		var data_b: PackedFloat32Array = bridge.get_frame_data(t_ceil)
 		if data_b.size() < 93:
@@ -307,11 +394,13 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 				facing_arr[i] = data_b[base + 2]
 				stamina_arr[i] = data_b[base + 3]
 				speed_arr[i] = 0.0
+				vel_arr[i] = Vector3.ZERO
 			else:
 				pos_arr[i] = p_a.lerp(p_b, frac)
 				facing_arr[i] = lerp_angle(data_a[base + 2], data_b[base + 2], frac)
 				stamina_arr[i] = lerpf(data_a[base + 3], data_b[base + 3], frac)
 				speed_arr[i] = disp / 0.05
+				vel_arr[i] = Vector3((p_b.x - p_a.x) / 0.05, 0.0, -(p_b.y - p_a.y) / 0.05)
 
 	var is_discontinuous := force_discontinuous or (last_dispatched_tick >= 0 and t_floor < last_dispatched_tick)
 	last_dispatched_tick = t_floor
@@ -319,7 +408,7 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 	var hud_state: Dictionary = bridge.get_tick_hud_state(t_floor)
 	var play_state_id: int = int(hud_state.get("play_state", 1))
 
-	if pitch_2d:
+	if pitch_2d and not is_replay_pass:
 		pitch_2d.update_frame_data(t_floor, ball_result, ball_owner, pos_arr, facing_arr, stamina_arr)
 
 	if pitch_3d:
@@ -332,14 +421,24 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool) -> voi
 			stamina_arr,
 			is_discontinuous,
 			speed_arr,
-			playback_speed,
-			is_playing,
+			eff_speed,
+			eff_playing,
 			ball_teleported,
 			play_state_id,
-			ball_speed
+			ball_speed,
+			vel_arr
 		)
+		if pitch_3d.has_method("update_scoreboard"):
+			pitch_3d.update_scoreboard(
+				int(hud_state.get("score_home", 0)),
+				int(hud_state.get("score_away", 0)),
+				t_floor,
+				int(hud_state.get("half", 1)),
+				play_state_id
+			)
 
-	if match_hud:
+	if match_hud and not is_replay_pass:
 		match_hud.update_hud(t_floor, hud_state)
 
-	emit_signal("frame_updated", t_floor, clamped_frame, hud_state)
+	if not is_replay_pass:
+		emit_signal("frame_updated", t_floor, clamped_frame, hud_state)
