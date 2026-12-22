@@ -2,33 +2,40 @@
 
 A deterministic **C++20** 20 Hz football match simulation engine paired with a dual **2D & 3D Godot 4.7** match viewer via GDExtension, checkpointed mid-match tactical rollback, and a multi-threaded headless calibration harness.
 
-> **Current Status:** **Stage 4.5B** (Dual 2D/3D Godot Viewer, Skinned Rigs, Look-Ahead Animation Director & Hardened Engine Pipeline)
+> **Current Status:** **Stage 4.5C / Engine `0.5.0`** (All planned Stages 0–4, 4.5A–4.5C, and Audit Remediation Phases R1–R4 complete)
 
 ---
 
 ## Visual Preview
 
-> _TODO: Add 3D Broadcast / Tactical match viewer screenshot or gameplay GIF here (`docs/media/match_viewer_3d.gif`)._
+| Broadcast (Daylight) | Behind Goal (Floodlit Evening) |
+| :---: | :---: |
+| ![Broadcast Daylight View](docs/media/broadcast_day.png) | ![Behind Goal Evening View](docs/media/behind_goal_evening.png) |
+
+| Free Orbit Stadium Bowl | Goal Celebration Focus |
+| :---: | :---: |
+| ![Free Orbit Stadium Bowl](docs/media/stadium_orbit.png) | ![Goal Celebration Focus](docs/media/goal_celebration.png) |
 
 ---
 
 ## Feature Highlights
 
-- **Deterministic C++20 20 Hz Match Engine (`fm_core`):** Fixed `0.05 s` tick physics (parabolic 3D ball trajectory, drag, turf bounce/friction), 4-layer tactical AI (`TeamPhase`, dynamic anchors, utility scoring, goalkeeper angle-bisector positioning & save evaluation), and strict PRNG routing via `MatchState::rng`.
+- **Cross-OS Deterministic C++20 20 Hz Match Engine (`fm_core` `0.5.0`):** Fixed `0.05 s` tick physics (swept collisions, 3D parabolic ball trajectory, drag, Magnus spin, turf bounce/friction, woodwork rebounds), pure IEEE-754 transcendental math (`det_math.hpp`), 4-layer tactical AI (`TeamPhase`, dynamic anchors, utility scoring, goalkeeper angle-bisector positioning & save evaluation), and strict PRNG routing via `MatchState::rng`.
 - **90-Checkpoint Mid-Match Tactical Rollback (`CheckpointManager`):** Captures full `MatchState` snapshots every `1,200` ticks (1 match minute) and supports instant mid-match formation, defensive line, and pressing changes with deterministic re-simulation.
-- **Multi-Threaded Calibration CLI (`fm_sim_cli`):** Runs 200-match 8-thread calibration batches in ~5 seconds, outputs per-match telemetry CSVs, and validates aggregate targets (`--validate`).
-- **Dual 2D / 3D Godot 4.7 Viewer (`godot_client/`):** Real-time interpolated playback (`1x`–`16x`), 5 camera/view modes (`Broadcast`, `Tactical 3D`, `Behind Goal`, `Free Orbit`, `2D Classic`), procedural pitch & net shaders, per-instance kit shader, and a pre-computed look-ahead `AnimationDirector` driving skinned Mixamo character rigs.
+- **Multi-Threaded Calibration CLI (`fm_sim_cli`):** Runs 200-match 8-thread calibration batches in ~6 seconds, outputs per-match telemetry CSVs, and validates aggregate targets (`--validate`).
+- **Dual 2D / 3D Godot 4.7 Viewer (`godot_client/`):** Real-time interpolated playback (`1x`–`16x`), 5 camera/view modes (`Broadcast`, `Tactical 3D`, `Behind Goal`, `Free Orbit`, `2D Classic`), procedural pitch & goal-net shaders, per-instance kit shader, look-ahead `AnimationDirector` driving skinned Mixamo character rigs, procedural 4-stand stadium bowl with corner floodlights, `3,069`-spectator single-draw-call `MultiMeshInstance3D` crowd with `crowd_excitement` cheer shader, Daylight ↔ Floodlit Evening toggle, toggleable 3D player labels, and brief goal celebration camera focus.
 
 ---
 
 ## Architecture & Documentation
 
-| Document | Scope |
-| :--- | :--- |
-| [SPEC.md](SPEC.md) | Core engine architecture, 4-layer AI model, 93-float wire contract & Stages 0–4 plan |
-| [SPEC_3D.md](SPEC_3D.md) | 3D coordinate parity, procedural shaders, camera rig, skinned rigs & look-ahead animation |
-| [SPEC_REMEDIATION.md](SPEC_REMEDIATION.md) | Audit remediation roadmap (Phases R1–R4) and physical calibration guardrails |
-| [PROGRESS.md](PROGRESS.md) | Stage-by-stage completion log, verified commands & calibration benchmarks |
+| Document | Status | Scope |
+| :--- | :--- | :--- |
+| [SPEC.md](SPEC.md) | Completed | Core engine architecture, 4-layer AI model, 93-float wire contract & Stages 0–4 plan |
+| [SPEC_3D.md](SPEC_3D.md) | Completed | 3D coordinate parity, procedural shaders, camera rig, skinned rigs, look-ahead animation & stadium (4.5A–4.5C) |
+| [SPEC_REMEDIATION.md](SPEC_REMEDIATION.md) | Completed | Audit remediation roadmap (Phases R1–R4) and physical calibration guardrails |
+| [PROGRESS.md](PROGRESS.md) | Living log | Stage-by-stage completion log, verified commands & calibration benchmarks |
+| [godot_client/assets/README_ASSETS.md](godot_client/assets/README_ASSETS.md) | Guide | Drop-in Mixamo/glTF character, animation clip & optional `stadium.glb` asset checklist |
 
 ---
 
@@ -161,6 +168,8 @@ godot --path godot_client
 | **`1` – `5`** or **Speed Dropdown** | Set playback speed (`1x`, `2x`, `4x`, `8x`, `16x`) |
 | **`F1`** / **`F2`** / **`F3`** / **`F4`** / **`F5`** or **Top Bar Buttons** | Switch view (`Broadcast (TV)`, `Tactical 3D`, `Behind Goal`, `Free Orbit`, `2D Classic`) |
 | **`V`** | Cycle through camera / view modes |
+| **`L`** or **`L IDs` Button** | Toggle 3D jersey numbers and active ball-carrier label |
+| **`N`** or **`N Eve` / `N Day` Button** | Toggle Daylight / Floodlit Evening stadium lighting |
 | **`0'` / `HT` / `60'` / `75'` Quick Jump Buttons** | Jump to kickoff, half-time, minute 60, or minute 75 |
 | **Scrub Slider (`HSlider`)** | Click or drag to scrub across all `108,000` frames |
 | **Tactical Rollback Panel (`Apply & Resim`)** | Edit team formation, defensive line, & pressing at current tick and re-simulate |

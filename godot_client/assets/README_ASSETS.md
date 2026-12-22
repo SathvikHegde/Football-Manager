@@ -1,6 +1,6 @@
-# 3D Character & Animation Asset Checklist (Stage 4.5B)
+# 3D Character, Animation & Stadium Asset Checklist (Stage 4.5B / 4.5C)
 
-This project supports drop-in Mixamo/glTF/FBX humanoid character rigs and animations with zero code edits, while falling back cleanly to procedural capsule rigs when assets are absent.
+This project supports drop-in Mixamo/glTF/FBX humanoid character rigs, animations, and an optional custom stadium mesh with zero code edits, while falling back cleanly to procedural rigs/stands when assets are absent.
 
 ## 1. Supported Character Mesh Paths (Priority Order)
 1. `res://assets/characters/footballer.glb` (optional single-file glTF bundle with embedded clips)
@@ -32,4 +32,12 @@ This project supports drop-in Mixamo/glTF/FBX humanoid character rigs and animat
 | `GK_Dive_Right` | `Goalkeeper Diving Save.fbx` / `GK_Dive_Right.fbx` | One-Shot | `EventType::Save` (right side) at `T - 5` ticks |
 | `GK_Dive_Left` | `GK_Dive_Left.fbx` *(auto-mirrored from `GK_Dive_Right` if absent)* | One-Shot | `EventType::Save` (left side) at `T - 5` ticks |
 | `Celebrate` | `Celebrate.fbx` / `Victory.fbx` *(procedural raise fallback if absent)* | One-Shot | `EventType::Goal` at `T + 2` ticks |
+
+## 5. Optional Custom Stadium Override (Stage 4.5C)
+- **Drop-In Path:** `res://assets/stadium/stadium.glb`
+- **Fallback:** When absent, `StadiumBuilder3D` (`godot_client/scripts/stadium_builder_3d.gd`) procedurally generates 4 tiered stands, corner concourse walls, advertising boards, corner flags, 4 floodlight towers, and a `3,069`-spectator `MultiMeshInstance3D` crowd.
+- **Scale & Alignment:** `1.0 unit = 1.0 meter`, centered at `(0, 0, 0)` with pitch turf at `Y = 0.0`.
+- **Required Clearances:**
+  - Playing pitch: `X ∈ [-52.5, +52.5] m`, `Z ∈ [-34.0, +34.0] m` (apron `125 m × 84 m` covers `X ∈ [-62.5, +62.5] m`, `Z ∈ [-42.0, +42.0] m`).
+  - Keep camera sightlines open for `Broadcast (TV)` (`z = +38, y = 22`), `Tactical 3D` (`z = +48, y = 38`), and `Behind Goal` (`x = ±60, y = 6.5`).
 
