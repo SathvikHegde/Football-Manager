@@ -11,6 +11,8 @@ enum QualityPreset {
 const PREFS_PATH: String = "user://graphics_prefs.cfg"
 const SECTION_NAME: String = "graphics"
 const KEY_PRESET: String = "preset"
+const SECTION_AUDIO: String = "audio"
+const KEY_AUDIO_MUTED: String = "muted"
 const SECTION_PRESENTATION: String = "presentation"
 const KEY_INTRO_FLYOVER: String = "intro_flyover"
 
@@ -117,6 +119,7 @@ const PRESET_CONFIGS: Dictionary = {
 }
 
 var current_preset: QualityPreset = QualityPreset.ULTRA
+var audio_muted: bool = false
 var intro_flyover_enabled: bool = true
 
 static func is_headless() -> bool:
@@ -130,19 +133,30 @@ func load_prefs() -> QualityPreset:
 	if err == OK:
 		var saved := int(cfg.get_value(SECTION_NAME, KEY_PRESET, default_preset))
 		current_preset = clampi(saved, QualityPreset.MEDIUM, QualityPreset.EXTREME) as QualityPreset
+		audio_muted = bool(cfg.get_value(SECTION_AUDIO, KEY_AUDIO_MUTED, false))
 		intro_flyover_enabled = bool(cfg.get_value(SECTION_PRESENTATION, KEY_INTRO_FLYOVER, true))
 	else:
 		current_preset = default_preset
+		audio_muted = false
 		intro_flyover_enabled = true
 	return current_preset
 
 func save_prefs() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value(SECTION_NAME, KEY_PRESET, int(current_preset))
+	cfg.set_value(SECTION_AUDIO, KEY_AUDIO_MUTED, audio_muted)
 	cfg.set_value(SECTION_PRESENTATION, KEY_INTRO_FLYOVER, intro_flyover_enabled)
 	var err := cfg.save(PREFS_PATH)
 	if err != OK:
 		push_warning("[GraphicsSettings3D] Failed to save prefs to %s (err=%d)" % [PREFS_PATH, err])
+
+func is_audio_muted() -> bool:
+	return audio_muted
+
+func set_audio_muted(muted: bool, persist: bool = true) -> void:
+	audio_muted = muted
+	if persist:
+		save_prefs()
 
 func is_intro_flyover_enabled() -> bool:
 	return intro_flyover_enabled

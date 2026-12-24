@@ -385,6 +385,12 @@ func get_quality_preset() -> int:
 		return pitch_3d.get_quality_preset()
 	return 2
 
+func toggle_audio_muted() -> bool:
+	return pitch_3d.toggle_audio_muted() if pitch_3d else false
+
+func is_audio_muted() -> bool:
+	return pitch_3d.is_audio_muted() if pitch_3d else false
+
 func toggle_intro_flyover() -> bool:
 	return pitch_3d.toggle_intro_flyover_enabled() if pitch_3d else true
 

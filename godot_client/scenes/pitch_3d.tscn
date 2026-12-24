@@ -1,4 +1,4 @@
-[gd_scene load_steps=37 format=3]
+[gd_scene load_steps=38 format=3]
 
 [ext_resource type="Script" path="res://scripts/pitch_renderer_3d.gd" id="1_pitch3d"]
 [ext_resource type="Shader" path="res://shaders/pitch_surface.gdshader" id="2_pitch_shader"]
@@ -13,6 +13,7 @@
 [ext_resource type="Script" path="res://scripts/pitch_scuff_manager_3d.gd" id="11_scuff"]
 [ext_resource type="Script" path="res://scripts/officials_3d.gd" id="12_officials"]
 [ext_resource type="Script" path="res://scripts/intro_flyover_3d.gd" id="13_flyover"]
+[ext_resource type="Script" path="res://scripts/stadium_audio_3d.gd" id="14_audio"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1"]
 sky_top_color = Color(0.22, 0.48, 0.78, 1)
@@ -387,3 +388,6 @@ script = ExtResource("12_officials")
 
 [node name="IntroFlyover3D" type="Node" parent="."]
 script = ExtResource("13_flyover")
+
+[node name="StadiumAudio3D" type="Node" parent="."]
+script = ExtResource("14_audio")

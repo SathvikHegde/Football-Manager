@@ -17,6 +17,7 @@ const PitchScuffScript = preload("res://scripts/pitch_scuff_manager_3d.gd")
 const BroadcastLensScript = preload("res://scripts/broadcast_lens_fx_3d.gd")
 const OfficialsScript = preload("res://scripts/officials_3d.gd")
 const IntroFlyoverScript = preload("res://scripts/intro_flyover_3d.gd")
+const StadiumAudioScript = preload("res://scripts/stadium_audio_3d.gd")
 const BALL_RADIUS: float = 0.11
 
 @onready var world_env: WorldEnvironment = $WorldEnvironment
@@ -40,6 +41,7 @@ const BALL_RADIUS: float = 0.11
 @onready var scuff_manager: PitchScuffScript = $PitchScuffManager3D
 @onready var officials: OfficialsScript = $Officials3D
 @onready var intro_flyover: IntroFlyoverScript = $IntroFlyover3D
+@onready var stadium_audio: StadiumAudioScript = $StadiumAudio3D
 
 var broadcast_lens: BroadcastLensScript = null
 var graphics_settings: GraphicsSettingsScript = null
@@ -107,9 +109,17 @@ func _ready() -> void:
 			animation_director.scuff_tackle_triggered.connect(_on_scuff_tackle_triggered)
 		if not animation_director.scuff_gk_dive_triggered.is_connected(_on_scuff_gk_dive_triggered):
 			animation_director.scuff_gk_dive_triggered.connect(_on_scuff_gk_dive_triggered)
+		if not animation_director.kick_triggered.is_connected(_on_kick_triggered):
+			animation_director.kick_triggered.connect(_on_kick_triggered)
+		if not animation_director.whistle_triggered.is_connected(_on_whistle_triggered):
+			animation_director.whistle_triggered.connect(_on_whistle_triggered)
+		if not animation_director.net_swish_triggered.is_connected(_on_net_swish_triggered):
+			animation_director.net_swish_triggered.connect(_on_net_swish_triggered)
 		if not animation_director.linesman_flag_triggered.is_connected(_on_linesman_flag_triggered):
 			animation_director.linesman_flag_triggered.connect(_on_linesman_flag_triggered)
 
+	if stadium_audio and graphics_settings:
+		stadium_audio.set_muted(graphics_settings.is_audio_muted())
 	if intro_flyover and graphics_settings:
 		intro_flyover.set_enabled(graphics_settings.is_intro_flyover_enabled())
 
@@ -173,6 +183,8 @@ func _on_woodwork_hit_triggered(pos_3d: Vector3) -> void:
 		fx_manager.trigger_woodwork_hit(pos_3d)
 	if camera_rig:
 		camera_rig.trigger_shake(0.14, 0.20)
+	if stadium_audio and last_is_playing:
+		stadium_audio.play_woodwork(last_playback_speed, last_is_replay_pass)
 
 func _on_goal_pyro_triggered(is_away_goal: bool, is_home_scoring_team: bool) -> void:
 	if last_is_replay_pass:
@@ -181,6 +193,20 @@ func _on_goal_pyro_triggered(is_away_goal: bool, is_home_scoring_team: bool) -> 
 		fx_manager.trigger_goal_pyro(is_away_goal, is_home_scoring_team)
 	if camera_rig:
 		camera_rig.trigger_shake(0.10, 0.22)
+	if stadium_audio and last_is_playing:
+		stadium_audio.play_pyro_boom(last_playback_speed, last_is_replay_pass)
+
+func _on_kick_triggered(_pos_3d: Vector3, speed_mps: float) -> void:
+	if stadium_audio and last_is_playing:
+		stadium_audio.play_kick(speed_mps, last_playback_speed, last_is_replay_pass)
+
+func _on_whistle_triggered(long_blast: bool) -> void:
+	if stadium_audio and last_is_playing:
+		stadium_audio.play_whistle(long_blast, last_playback_speed, last_is_replay_pass)
+
+func _on_net_swish_triggered(_is_away_goal: bool) -> void:
+	if stadium_audio and last_is_playing:
+		stadium_audio.play_net_swish(last_playback_speed, last_is_replay_pass)
 
 func _on_linesman_flag_triggered(pos_3d: Vector3, duration_sec: float) -> void:
 	if officials:
@@ -267,6 +293,20 @@ func _apply_quality_to_subsystems() -> void:
 		officials.apply_quality_config(cfg)
 	_sync_lens_state()
 	_update_contact_shadows(weather_controller.get_surface_wetness() if weather_controller else 0.0)
+
+func set_audio_muted(muted: bool, persist: bool = true) -> void:
+	if stadium_audio:
+		stadium_audio.set_muted(muted)
+	if graphics_settings:
+		graphics_settings.set_audio_muted(muted, persist)
+
+func is_audio_muted() -> bool:
+	return stadium_audio.is_muted() if stadium_audio else (graphics_settings.is_audio_muted() if graphics_settings else false)
+
+func toggle_audio_muted() -> bool:
+	var next := not is_audio_muted()
+	set_audio_muted(next, true)
+	return next
 
 func set_intro_flyover_enabled(enabled: bool, persist: bool = true) -> void:
 	if intro_flyover:
@@ -539,6 +579,13 @@ func update_frame_data(
 
 	if officials:
 		officials.update_officials(dt, p_tick, ball_3d, pos_3d_list, p_play_state, p_playback_speed, p_is_playing, p_discontinuous)
+
+	if stadium_audio:
+		var exc := stadium.get_crowd_excitement() if (stadium and stadium.has_method("get_crowd_excitement")) else 0.0
+		var rain_f := weather_controller.get_rain_factor() if weather_controller else 0.0
+		var cam_y := active_cam.global_position.y if active_cam else 22.0
+		stadium_audio.set_classic_2d(camera_rig != null and camera_rig.current_mode == CamRigScript.CameraMode.CLASSIC_2D)
+		stadium_audio.update_atmosphere(exc, rain_f, cam_y)
 
 	if animation_director:
 		animation_director.process_tick(

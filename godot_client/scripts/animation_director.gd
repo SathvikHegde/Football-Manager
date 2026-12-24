@@ -10,6 +10,9 @@ signal woodwork_hit_triggered(pos_3d: Vector3)
 signal goal_pyro_triggered(is_away_goal: bool, is_home_scoring_team: bool)
 signal scuff_tackle_triggered(slot: int, pos_3d: Vector3)
 signal scuff_gk_dive_triggered(slot: int, pos_3d: Vector3, is_right: bool)
+signal kick_triggered(pos_3d: Vector3, speed_mps: float)
+signal whistle_triggered(long_blast: bool)
+signal net_swish_triggered(is_away_goal: bool)
 signal linesman_flag_triggered(pos_3d: Vector3, duration_sec: float)
 
 const FLOATS_PER_EVENT: int = 6
@@ -153,6 +156,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				"crowd_intensity": 0.25,
 				"crowd_duration": 1.0,
 				"celebrate_cam": false,
+				"fx_kind": &"whistle_short",
 			})
 			continue
 		elif evt_type == EVT_HALF_TIME or evt_type == EVT_FULL_TIME:
@@ -164,6 +168,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				"crowd_intensity": 0.55 if evt_type == EVT_FULL_TIME else 0.30,
 				"crowd_duration": 2.0,
 				"celebrate_cam": false,
+				"fx_kind": &"whistle_long",
 			})
 			continue
 		elif evt_type == EVT_THROW_IN or evt_type == EVT_CORNER:
@@ -232,6 +237,18 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"action": pass_action,
 					"essential": false,
 				})
+				atmosphere_triggers.append({
+					"trigger_tick": evt_frame,
+					"event_tick": evt_tick,
+					"event_type": evt_type,
+					"slot": primary_slot,
+					"crowd_intensity": 0.0,
+					"crowd_duration": 0.0,
+					"celebrate_cam": false,
+					"fx_kind": &"kick",
+					"fx_pos": Vector3(loc_x, 0.1, -loc_y),
+					"fx_speed": maxf(10.0, _sample_ball_launch_speed(bridge, evt_frame)),
+				})
 			EVT_PASS_COMPLETE:
 				var recv_slot := secondary_slot if (secondary_slot >= 0 and secondary_slot < 22) else primary_slot
 				if recv_slot >= 0 and recv_slot < 22:
@@ -265,6 +282,19 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"action": rel_action,
 					"essential": false,
 				})
+				if not is_throw_release:
+					atmosphere_triggers.append({
+						"trigger_tick": evt_frame,
+						"event_tick": evt_tick,
+						"event_type": evt_type,
+						"slot": primary_slot,
+						"crowd_intensity": 0.0,
+						"crowd_duration": 0.0,
+						"celebrate_cam": false,
+						"fx_kind": &"kick",
+						"fx_pos": Vector3(loc_x, 0.1, -loc_y),
+						"fx_speed": maxf(11.0, _sample_ball_launch_speed(bridge, evt_frame)),
+					})
 			EVT_SHOT:
 				var shot_h := _sample_peak_ball_height(bridge, evt_frame, 4)
 				var shot_action: StringName = &"Header" if shot_h >= HEADER_HEIGHT_M else &"Shoot"
@@ -288,6 +318,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"fx_kind": &"turf",
 					"fx_pos": Vector3(loc_x, 0.04, -loc_y),
 					"fx_strength": 1.0,
+					"fx_speed": maxf(18.0, _sample_ball_launch_speed(bridge, evt_frame)),
 				})
 			EVT_TACKLE_WON:
 				triggers.append({
@@ -537,6 +568,8 @@ func process_tick(
 			var is_og := bool(atrig.get("is_own_goal", false))
 			emit_signal("net_impact_triggered", is_away, atrig["net_pos"], atrig["net_dir"], float(atrig["net_strength"]))
 			emit_signal("goal_pyro_triggered", is_away, home_sc)
+			emit_signal("net_swish_triggered", is_away)
+			emit_signal("whistle_triggered", false)
 			emit_signal("linesman_flag_triggered", atrig["net_pos"], 2.8)
 			emit_signal("goal_replay_requested", atrig_tick, int(atrig["slot"]), is_away, home_sc, is_og)
 		elif fx_kind == &"woodwork":
@@ -545,6 +578,13 @@ func process_tick(
 			emit_signal("woodwork_hit_triggered", atrig["net_pos"])
 		elif fx_kind == &"turf":
 			emit_signal("turf_burst_triggered", atrig["fx_pos"], float(atrig["fx_strength"]))
+			emit_signal("kick_triggered", atrig["fx_pos"], float(atrig.get("fx_speed", 22.0)))
+		elif fx_kind == &"kick":
+			emit_signal("kick_triggered", atrig["fx_pos"], float(atrig.get("fx_speed", 14.0)))
+		elif fx_kind == &"whistle_short":
+			emit_signal("whistle_triggered", false)
+		elif fx_kind == &"whistle_long":
+			emit_signal("whistle_triggered", true)
 		elif fx_kind == &"flag":
 			emit_signal("linesman_flag_triggered", atrig["fx_pos"], 2.2)
 		elif fx_kind == &"turf_tackle":

@@ -212,6 +212,15 @@ tooltip_text = "Toggle Cinema Broadcast Mode (H)"
 theme_override_font_sizes/font_size = 12
 text = "H TV"
 
+[node name="AudioMuteBtn" type="Button" parent="UI/TopBar/ViewButtons"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Mute / Unmute Stadium Audio (M)"
+theme_override_font_sizes/font_size = 12
+toggle_mode = true
+button_pressed = false
+text = "M Snd"
+
 [node name="IntroBtn" type="Button" parent="UI/TopBar/ViewButtons"]
 layout_mode = 2
 focus_mode = 0
