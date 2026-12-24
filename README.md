@@ -2,19 +2,29 @@
 
 A deterministic **C++20** 20 Hz football match simulation engine paired with a dual **2D & 3D Godot 4.7** match viewer via GDExtension, checkpointed mid-match tactical rollback, and a multi-threaded headless calibration harness.
 
-> **Current Status:** **Stage 4.5C / Engine `0.5.0`** (All planned Stages 0–4, 4.5A–4.5C, and Audit Remediation Phases R1–R4 complete)
+> **Current Status:** **Stage 4.7C / Engine `0.5.0`** (All planned Stages 0–4, 4.5A–4.5C, 4.6A–4.6C, 4.7A–4.7C visual broadcast pipeline, and Audit Remediation Phases R1–R4 complete)
 
 ---
 
 ## Visual Preview
 
-| Broadcast (Daylight) | Behind Goal (Floodlit Evening) |
-| :---: | :---: |
-| ![Broadcast Daylight View](docs/media/broadcast_day.png) | ![Behind Goal Evening View](docs/media/behind_goal_evening.png) |
+![Golden Hour Stadium Flyover](docs/media/stadium_flyover.png)
 
-| Free Orbit Stadium Bowl | Goal Celebration Focus |
+| Golden Hour Broadcast (Full Matchday UI) | Night Rain — Behind Goal (Wet SSR & Lens Optics) |
 | :---: | :---: |
-| ![Free Orbit Stadium Bowl](docs/media/stadium_orbit.png) | ![Goal Celebration Focus](docs/media/goal_celebration.png) |
+| ![Golden Hour Broadcast View](docs/media/golden_hour_broadcast.png) | ![Night Rain Behind Goal](docs/media/night_rain_behind_goal.png) |
+
+| Floodlit Night — Goal Pyro & Live Jumbotron | 2-Angle Slow-Mo Replay & `GOAL!` Lower-Third |
+| :---: | :---: |
+| ![Goal Pyro Celebration](docs/media/goal_pyro_night.png) | ![Goal Replay Net Cam](docs/media/goal_replay_cinema.png) |
+
+| Procedural Kits, 3D Grass Blades & Turf Scuffs | Assistant Referee — Raised Checkered Flag |
+| :---: | :---: |
+| ![Kits and 3D Grass Close-Up](docs/media/kits_closeup.png) | ![Linesman Raised Flag](docs/media/linesman_officials.png) |
+
+| 2D Classic Tactical View (`F5`) |
+| :---: |
+| ![2D Classic View](docs/media/classic_2d.png) |
 
 ---
 
@@ -23,7 +33,21 @@ A deterministic **C++20** 20 Hz football match simulation engine paired with a d
 - **Cross-OS Deterministic C++20 20 Hz Match Engine (`fm_core` `0.5.0`):** Fixed `0.05 s` tick physics (swept collisions, 3D parabolic ball trajectory, drag, Magnus spin, turf bounce/friction, woodwork rebounds), pure IEEE-754 transcendental math (`det_math.hpp`), 4-layer tactical AI (`TeamPhase`, dynamic anchors, utility scoring, goalkeeper angle-bisector positioning & save evaluation), and strict PRNG routing via `MatchState::rng`.
 - **90-Checkpoint Mid-Match Tactical Rollback (`CheckpointManager`):** Captures full `MatchState` snapshots every `1,200` ticks (1 match minute) and supports instant mid-match formation, defensive line, and pressing changes with deterministic re-simulation.
 - **Multi-Threaded Calibration CLI (`fm_sim_cli`):** Runs 200-match 8-thread calibration batches in ~6 seconds, outputs per-match telemetry CSVs, and validates aggregate targets (`--validate`).
-- **Dual 2D / 3D Godot 4.7 Viewer (`godot_client/`):** Real-time interpolated playback (`1x`–`16x`), 5 camera/view modes (`Broadcast`, `Tactical 3D`, `Behind Goal`, `Free Orbit`, `2D Classic`), procedural pitch & goal-net shaders, per-instance kit shader, look-ahead `AnimationDirector` driving skinned Mixamo character rigs, procedural 4-stand stadium bowl with corner floodlights, `3,069`-spectator single-draw-call `MultiMeshInstance3D` crowd with `crowd_excitement` cheer shader, Daylight ↔ Floodlit Evening toggle, toggleable 3D player labels, and brief goal celebration camera focus.
+- **Godot 4.7 Forward+ Showcase 3D & 2D Viewer (`godot_client/`):**
+  - **AgX Lighting & 5 Weather Presets:** `Crisp Daylight`, `Golden Hour` (diagonal roof-truss & lattice shadows), `Overcast` (drifting fBM cloud shadows), `Floodlit Night`, and `Night Rain` (wet-only SSR, puddles, rain streaks, volumetric fog & Fresnel floodlight cones).
+  - **Crisp Optics & Turf Fidelity:** `Medium` / `High` / `Ultra` / `Extreme ("Max")` presets (`MSAA` `0`/`2×`/`4×`, `16×` AF, `1.25×` supersampling on `Max`), stacked **3D grass blade shells** (`0`/`4`/`6`/`9` layers with wind & entity flattening), `1024×512` dynamic persistent **turf-scuff canvas** (slide tackles, cuts, GK dives, ball dents), anamorphic floodlight flares, edge CA, vignette, and sliding **rain-on-lens droplets**.
+  - **Two-Tier Procedural Stadium Bowl 2.0:** Curved-corner stands with `512×512` procedural PBR maps, illuminated glass executive skyboxes, cantilevered roof trusses, `2` live corner LED **Jumbotrons**, reactive perimeter LED boards/ribbon, dugouts, tunnel, overhead **Spider-Cam**, bending corner flags, `6,267` arm-raising spectators, empty-seat shells, waving ultras flags, and night camera flashes.
+  - **Procedural Kits, Animation & Broadcast FX:** Rest-pose `CUSTOM0`-locked procedural kit patterns (Home stripes, Away diagonal sash, GK chevrons), crest/sponsor/collar/cuffs, captain's armband, `6`-color boots, height/build diversity, `Spine2` back-of-shirt numbers, cloth flutter, `29` clips in `BlendSpace2D`, dynamic team-colored **goal pyro `OmniLight3D` flashes**, wet-turf ball **rooster-tails**, and night **cold breath plumes**.
+  - **Live Matchday Direction & Officials:** Visual-only Center Referee, `2` Assistant Referees with raised checkered flags, `6` bibbed warm-up substitutes (`30'–90'`), skippable `3.5 s` pre-match **stadium flyover intro**, **2-angle slow-mo goal replay** (`Tight Follow` + `Behind Goal` net cam) with bokeh DOF and animated **`GOAL!` lower-third card**, **Cinema Broadcast Mode (`H`)**, and full **`F5` `2D Classic`** parity.
+
+### Uncapped Forward+ Performance (`1280×720`, `VSYNC_DISABLED`, Intel Arc 130V)
+
+| Preset | Day | Night | Night Rain | Key Features |
+| :--- | :---: | :---: | :---: | :--- |
+| **`Medium`** | `4.77 ms` (`209.7 FPS`) | — | — | No grass shells, no lens FX, no MSAA, referee only |
+| **`High`** | `9.05 ms` (`110.5 FPS`) | `9.84 ms` (`101.6 FPS`) | — | `2× MSAA`, `4` grass shells, scuffs, cloud shadows, basic lens, full officials |
+| **`Ultra`** | `12.19 ms` (`82.0 FPS`) | `13.80 ms` (`72.5 FPS`) | `14.69 ms` (`68.1 FPS`) | `4× MSAA`, `6` grass shells, SSIL, wet-SSR, vol fog, full lens & droplets |
+| **`Extreme ("Max")`** | `19.37 ms` (`51.6 FPS`) | `21.08 ms` (`47.4 FPS`) | `21.74 ms` (`46.0 FPS`) | `4× MSAA` + `1.25×` supersampling, `9` grass shells, truss shadows |
 
 ---
 
@@ -35,7 +59,7 @@ A deterministic **C++20** 20 Hz football match simulation engine paired with a d
 | [SPEC_3D.md](SPEC_3D.md) | Completed | 3D coordinate parity, procedural shaders, camera rig, skinned rigs, look-ahead animation & stadium (4.5A–4.5C) |
 | [SPEC_REMEDIATION.md](SPEC_REMEDIATION.md) | Completed | Audit remediation roadmap (Phases R1–R4) and physical calibration guardrails |
 | [SPEC_ULTRA_GFX.md](SPEC_ULTRA_GFX.md) | Completed | Self-contained procedural graphics-maxxing blueprint (Stages 4.6A–4.6C, zero downloads) |
-| [SPEC_ULTRA_GFX_2.md](SPEC_ULTRA_GFX_2.md) | Planned | Hyper-polish & next-tier graphics spec (Stages 4.7A–4.7C: grass shells, scars, optics, kits, refs, audio) |
+| [SPEC_ULTRA_GFX_2.md](SPEC_ULTRA_GFX_2.md) | Completed | Hyper-polish & next-tier graphics spec (Stages 4.7A–4.7C: grass shells, scars, optics, kits, refs, flyover, 2-angle replay; procedural audio reverted per repo history) |
 | [PROGRESS.md](PROGRESS.md) | Living log | Stage-by-stage completion log, verified commands & calibration benchmarks |
 | [godot_client/assets/README_ASSETS.md](godot_client/assets/README_ASSETS.md) | Guide | Drop-in Mixamo/glTF character, animation clip & optional `stadium.glb` asset checklist |
 
@@ -171,7 +195,12 @@ godot --path godot_client
 | **`F1`** / **`F2`** / **`F3`** / **`F4`** / **`F5`** or **Top Bar Buttons** | Switch view (`Broadcast (TV)`, `Tactical 3D`, `Behind Goal`, `Free Orbit`, `2D Classic`) |
 | **`V`** | Cycle through camera / view modes |
 | **`L`** or **`L IDs` Button** | Toggle 3D jersey numbers and active ball-carrier label |
-| **`N`** or **`N Eve` / `N Day` Button** | Toggle Daylight / Floodlit Evening stadium lighting |
+| **`N`** / **`Shift+N`** or **Weather Button** | Cycle 5 weather presets (`Day`, `Gold`, `Over`, `Night`, `Rain`) |
+| **Quality Dropdown (`Med` / `High` / `Ultra` / `Max`)** | Switch graphics tier (persisted in `user://graphics_prefs.cfg`) |
+| **`G`** or **`G Rep` Button** | Toggle auto 2-angle slow-mo goal replay |
+| **`H`** or **`H TV` Button** | Toggle Cinema Broadcast Mode (compact scorebug only) |
+| **`Intro` Button** | Toggle skippable pre-match `3.5 s` stadium flyover intro (any key/click skips) |
+| **`Esc`** | Exit Cinema Mode or abort active goal replay |
 | **`0'` / `HT` / `60'` / `75'` Quick Jump Buttons** | Jump to kickoff, half-time, minute 60, or minute 75 |
 | **Scrub Slider (`HSlider`)** | Click or drag to scrub across all `108,000` frames |
 | **Tactical Rollback Panel (`Apply & Resim`)** | Edit team formation, defensive line, & pressing at current tick and re-simulate |

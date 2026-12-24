@@ -57,7 +57,6 @@ const BroadcastLensScript = preload("res://scripts/broadcast_lens_fx_3d.gd")
 @onready var quality_option: OptionButton = $UI/TopBar/ViewButtons/QualityOption
 @onready var replay_btn: Button = $UI/TopBar/ViewButtons/ReplayBtn
 @onready var cinema_btn: Button = $UI/TopBar/ViewButtons/CinemaBtn
-@onready var audio_mute_btn: Button = $UI/TopBar/ViewButtons/AudioMuteBtn
 @onready var intro_btn: Button = $UI/TopBar/ViewButtons/IntroBtn
 @onready var orbit_hint_label: Label = $UI/OrbitHintLabel
 
@@ -160,8 +159,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_replay_toggled()
 			KEY_H:
 				toggle_cinema_mode()
-			KEY_M:
-				_on_audio_mute_toggled()
 			KEY_ESCAPE:
 				if cinema_mode_active:
 					set_cinema_mode(false)
@@ -225,8 +222,6 @@ func _connect_ui_controls() -> void:
 		replay_btn.pressed.connect(_on_replay_toggled)
 	if cinema_btn:
 		cinema_btn.pressed.connect(toggle_cinema_mode)
-	if audio_mute_btn:
-		audio_mute_btn.pressed.connect(_on_audio_mute_toggled)
 	if intro_btn:
 		intro_btn.pressed.connect(_on_intro_flyover_toggled)
 
@@ -364,18 +359,8 @@ func _setup_graphics_controls() -> void:
 		pitch_3d.weather_controller.weather_changed.connect(_on_weather_state_changed)
 	if lighting_btn:
 		lighting_btn.text = playback.get_weather_short_label()
-	if audio_mute_btn:
-		var muted := playback.is_audio_muted()
-		audio_mute_btn.set_pressed_no_signal(muted)
-		audio_mute_btn.text = "M Mute" if muted else "M Snd"
 	if intro_btn:
 		intro_btn.set_pressed_no_signal(playback.is_intro_flyover_enabled())
-
-func _on_audio_mute_toggled() -> void:
-	var muted := playback.toggle_audio_muted()
-	if audio_mute_btn:
-		audio_mute_btn.set_pressed_no_signal(muted)
-		audio_mute_btn.text = "M Mute" if muted else "M Snd"
 
 func _on_intro_flyover_toggled() -> void:
 	var on := playback.toggle_intro_flyover()
