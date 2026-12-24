@@ -26,10 +26,17 @@ var current_fov: float = 38.0
 var cam_attrs: CameraAttributesPractical = null
 var dof_allowed_by_quality: bool = true
 
-# Slow-mo goal replay camera override
+# Slow-mo goal replay camera override (2-angle TV package)
 var replay_cam_active: bool = false
 var replay_use_behind_goal: bool = true
 var replay_goal_side: int = 1
+var replay_angle_index: int = 0 # 0 = Tight Side/Follow, 1 = Behind Goal low net angle
+
+# Pre-match stadium flyover override
+var flyover_override_active: bool = false
+var flyover_pos: Vector3 = Vector3.ZERO
+var flyover_look: Vector3 = Vector3.ZERO
+var flyover_fov: float = 42.0
 
 # Goal celebration focus state
 const PLAY_STATE_GOAL_SCORED: int = 5
@@ -69,16 +76,50 @@ func set_dof_enabled(enabled: bool) -> void:
 	dof_allowed_by_quality = enabled
 	_update_dof_attributes()
 
-func set_replay_camera(active: bool, is_away_goal: bool = true, use_behind_goal: bool = true) -> void:
+func set_replay_camera(active: bool, is_away_goal: bool = true, use_behind_goal: bool = true, angle_index: int = 0) -> void:
 	replay_cam_active = active
 	replay_goal_side = 1 if is_away_goal else -1
 	replay_use_behind_goal = use_behind_goal
+	replay_angle_index = clampi(angle_index, 0, 1)
 	if active:
+		flyover_override_active = false
 		cancel_celebration()
 		cancel_shake()
 		snap_to_target()
 	else:
 		_update_dof_attributes()
+
+func get_replay_angle_index() -> int:
+	return replay_angle_index
+
+func set_flyover_override(pos: Vector3, look: Vector3, fov: float) -> void:
+	flyover_override_active = true
+	flyover_pos = pos
+	flyover_look = look
+	flyover_fov = fov
+	current_cam_pos = pos
+	current_look_target = look
+	current_fov = fov
+	if camera and current_mode != CameraMode.CLASSIC_2D:
+		_apply_camera_transform()
+
+func clear_flyover_override(should_snap: bool = true) -> void:
+	if not flyover_override_active:
+		return
+	flyover_override_active = false
+	if should_snap:
+		snap_to_target()
+
+func is_flyover_override_active() -> bool:
+	return flyover_override_active
+
+func get_broadcast_framing() -> Dictionary:
+	var focus: Vector3 = target_ball_pos * 0.75 + target_action_centroid * 0.25
+	var pos := Vector3(clampf(focus.x * 0.85, -32.0, 32.0), 22.0, 38.0)
+	var look := Vector3(clampf(focus.x, -46.0, 46.0), 0.5, clampf(focus.z * 0.8, -24.0, 24.0))
+	var box_t: float = clampf((absf(target_ball_pos.x) - 18.0) / 18.0, 0.0, 1.0)
+	var fov: float = lerpf(38.0, 30.0, box_t)
+	return {"pos": pos, "look": look, "fov": fov}
 
 func is_replay_camera_active() -> bool:
 	return replay_cam_active
@@ -162,6 +203,7 @@ func set_mode(mode: CameraMode, should_snap: bool = true) -> void:
 	current_mode = mode
 	is_orbit_dragging = false
 	replay_cam_active = false
+	flyover_override_active = false
 	cancel_celebration()
 	cancel_shake()
 
@@ -208,6 +250,9 @@ func snap_to_target() -> void:
 
 func _process(delta: float) -> void:
 	if not camera or current_mode == CameraMode.CLASSIC_2D:
+		return
+
+	if flyover_override_active:
 		return
 
 	if celebration_active:
@@ -288,22 +333,24 @@ func _compute_desired_camera() -> Dictionary:
 		var side_r := float(replay_goal_side)
 		var focus_r := Vector3(
 			clampf(target_ball_pos.x, -53.8, 53.8),
-			clampf(target_ball_pos.y, 0.75, 2.5),
+			clampf(target_ball_pos.y, 0.70, 2.45),
 			clampf(target_ball_pos.z, -24.0, 24.0)
 		)
-		if replay_use_behind_goal:
-			# Alternate attacking-end elevated corner angle clear of goal frame, net, and ad boards
-			var pos_r := Vector3(side_r * 58.6, 5.8, 8.8)
-			var dist_box := absf(target_ball_pos.x - side_r * 52.5)
-			var fov_r := lerpf(32.0, 42.0, clampf(dist_box / 26.0, 0.0, 1.0))
-			return {"pos": pos_r, "look": focus_r, "fov": fov_r}
-		# Low tight Broadcast track when user was already watching from Behind Goal
-		var low_pos := Vector3(
-			clampf(focus_r.x * 0.90 - side_r * 4.0, -44.0, 44.0),
-			6.8,
-			clampf(focus_r.z + 19.5, 14.0, 34.0)
-		)
-		return {"pos": low_pos, "look": focus_r, "fov": 28.0}
+		if replay_angle_index == 0:
+			# Angle 1: Tight low side/follow angle tracking shooter & ball closely
+			var low_pos := Vector3(
+				clampf(focus_r.x * 0.90 - side_r * 5.2, -45.5, 45.5),
+				5.6,
+				clampf(focus_r.z + 18.2, 13.0, 32.5)
+			)
+			return {"pos": low_pos, "look": focus_r, "fov": 27.5}
+		# Angle 2: Low Behind Goal net angle (opposite corner if user was already in Behind Goal)
+		var net_z := 7.4 if replay_use_behind_goal else -7.8
+		var net_y := 4.4 if replay_use_behind_goal else 4.8
+		var pos_r := Vector3(side_r * 57.2, net_y, net_z)
+		var dist_box := absf(target_ball_pos.x - side_r * 52.5)
+		var fov_r := lerpf(35.0, 44.0, clampf(dist_box / 26.0, 0.0, 1.0))
+		return {"pos": pos_r, "look": focus_r, "fov": fov_r}
 
 	match current_mode:
 		CameraMode.BROADCAST:

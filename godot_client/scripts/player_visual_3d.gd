@@ -17,6 +17,26 @@ const SKIN_PALETTE: Array[Color] = [
 	Color(0.89, 0.72, 0.58, 1.0),
 ]
 
+const BOOT_PALETTE: Array[Color] = [
+	Color(0.09, 0.09, 0.11, 1.0), # Matte Black
+	Color(0.92, 0.93, 0.95, 1.0), # Pearl White
+	Color(0.80, 0.90, 0.14, 1.0), # Volt Yellow
+	Color(0.80, 0.14, 0.20, 1.0), # Crimson
+	Color(0.11, 0.71, 0.90, 1.0), # Electric Cyan
+	Color(0.74, 0.55, 0.24, 1.0), # Bronze / Gold
+]
+
+const KIT_PATTERN_SOLID: int = 0
+const KIT_PATTERN_VERTICAL_STRIPES: int = 1
+const KIT_PATTERN_HOOPS: int = 2
+const KIT_PATTERN_DIAGONAL_SASH: int = 3
+const KIT_PATTERN_CHEST_BAND: int = 4
+const KIT_PATTERN_GK_CHEVRON: int = 5
+const KIT_PATTERN_PLAIN_OFFICIAL: int = 6
+
+const HOME_CAPTAIN_SLOT: int = 1
+const AWAY_CAPTAIN_SLOT: int = 12
+
 const ACTION_TIME_SCALES: Dictionary = {
 	&"Pass": 2.2,
 	&"Shoot": 2.2,
@@ -33,6 +53,7 @@ const ACTION_TIME_SCALES: Dictionary = {
 	&"Trip": 1.6,
 	&"StandingUp": 1.6,
 	&"Celebrate": 1.0,
+	&"FlagRaise": 1.0,
 }
 
 const ACTION_DURATIONS: Dictionary = {
@@ -51,6 +72,7 @@ const ACTION_DURATIONS: Dictionary = {
 	&"Trip": 0.92,
 	&"StandingUp": 0.95,
 	&"Celebrate": 1.85,
+	&"FlagRaise": 2.20,
 }
 
 const ACTION_PRIORITY: Dictionary = {
@@ -69,6 +91,7 @@ const ACTION_PRIORITY: Dictionary = {
 	&"GK_Dive_Right": 5,
 	&"GK_Miss": 5,
 	&"Celebrate": 6,
+	&"FlagRaise": 6,
 }
 
 const JERSEY_CELL_SIZE: int = 128
@@ -92,10 +115,18 @@ var is_gk: bool = false
 var using_skinned_model: bool = false
 
 var kit_primary: Color = Color("#1e88e5")
-var kit_secondary: Color = Color("#ffffff")
+var kit_secondary: Color = Color("#0d234d")
 var shorts_color: Color = Color("#f2f4f8")
 var skin_tone: Color = Color(0.87, 0.71, 0.58, 1.0)
+var trim_color: Color = Color("#f5f7fb")
+var boot_color: Color = Color("#17181c")
+var kit_pattern: int = KIT_PATTERN_VERTICAL_STRIPES
+var is_captain: bool = false
+var height_scale: float = 1.0
+var build_scale: float = 1.0
 var number_ink_color: Color = Color(0.97, 0.98, 1.0, 0.96)
+var cloth_meshes: Array[MeshInstance3D] = []
+var last_flutter_speed: float = -1.0
 
 var smoothed_speed: float = 0.0
 var smoothed_loco_vec: Vector2 = Vector2.ZERO
@@ -111,6 +142,10 @@ var anim_player: AnimationPlayer = null
 var anim_tree: AnimationTree = null
 var back_number_mesh: MeshInstance3D = null
 var spine2_attachment: BoneAttachment3D = null
+var hand_flag_attachment: BoneAttachment3D = null
+var linesman_flag_pivot: Node3D = null
+var linesman_flag_raised: bool = false
+var is_custom_role: bool = false
 
 var active_action: StringName = &""
 var active_action_timer: float = 0.0
@@ -132,12 +167,14 @@ static var _active_instances: int = 0
 static var _cached_char_scene: PackedScene = null
 static var _cached_anim_lib: AnimationLibrary = null
 static var _cached_skinned_mats: Dictionary = {}
+static var _cached_baked_meshes: Dictionary = {}
 static var _cached_fallback_mat: ShaderMaterial = null
 static var _cached_hair_mat: BaseMaterial3D = null
 static var _cached_eyelash_mat: BaseMaterial3D = null
 static var _cached_jersey_mat: ShaderMaterial = null
 static var _cached_jersey_mesh: ArrayMesh = null
 static var _cached_jersey_vp: SubViewport = null
+static var _cached_linesman_flag_mat: ShaderMaterial = null
 static var _logged_fallback_info: bool = false
 
 func _enter_tree() -> void:
@@ -160,6 +197,7 @@ static func _clear_shared_cache() -> void:
 			(sm as ShaderMaterial).set_shader_parameter("albedo_tex", null)
 			(sm as ShaderMaterial).set_shader_parameter("normal_tex", null)
 	_cached_skinned_mats.clear()
+	_cached_baked_meshes.clear()
 	_cached_fallback_mat = null
 	_cached_hair_mat = null
 	_cached_eyelash_mat = null
@@ -168,6 +206,7 @@ static func _clear_shared_cache() -> void:
 	if _cached_jersey_vp and is_instance_valid(_cached_jersey_vp) and not _cached_jersey_vp.is_queued_for_deletion():
 		_cached_jersey_vp.queue_free()
 	_cached_jersey_vp = null
+	_cached_linesman_flag_mat = null
 
 static func ensure_jersey_atlas(host_node: Node) -> void:
 	if _cached_jersey_mat != null and _cached_jersey_mesh != null:
@@ -260,28 +299,54 @@ func setup_player(p_slot_index: int) -> void:
 			kit_primary = Color("#f1c40f")
 			kit_secondary = Color("#181a1f")
 			shorts_color = Color("#181a1f")
+			trim_color = Color("#181a1f")
+			kit_pattern = KIT_PATTERN_GK_CHEVRON
 			number_ink_color = Color(0.11, 0.12, 0.14, 0.96)
 		else:
-			kit_primary = Color("#1e88e5")
-			kit_secondary = Color("#ffffff")
+			kit_primary = Color("#1b6bd6")
+			kit_secondary = Color("#0d234d")
 			shorts_color = Color("#f2f4f8")
+			trim_color = Color("#f5f7fb")
+			kit_pattern = KIT_PATTERN_VERTICAL_STRIPES
 			number_ink_color = Color(0.97, 0.98, 1.0, 0.96)
 	else:
 		if is_gk:
-			kit_primary = Color("#26a69a")
-			kit_secondary = Color("#181a1f")
+			kit_primary = Color("#1e9e8f")
+			kit_secondary = Color("#14181d")
 			shorts_color = Color("#181a1f")
+			trim_color = Color("#14181d")
+			kit_pattern = KIT_PATTERN_GK_CHEVRON
 			number_ink_color = Color(0.97, 0.98, 1.0, 0.96)
 		else:
-			kit_primary = Color("#e53935")
+			kit_primary = Color("#d32f2f")
 			kit_secondary = Color("#ffd54f")
 			shorts_color = Color("#f2f4f8")
+			trim_color = Color("#fff8e1")
+			kit_pattern = KIT_PATTERN_DIAGONAL_SASH
 			number_ink_color = Color(0.97, 0.98, 1.0, 0.96)
 
+	is_captain = (slot_index == HOME_CAPTAIN_SLOT or slot_index == AWAY_CAPTAIN_SLOT)
 	skin_tone = SKIN_PALETTE[(slot_index * 7 + 3) % SKIN_PALETTE.size()]
+	boot_color = BOOT_PALETTE[(slot_index * 5 + 1) % BOOT_PALETTE.size()]
+
+	# Deterministic subtle height & build variation preserving Spine2 back numbers & ground contact
+	var h_hash := fposmod(sin(float(slot_index) * 12.9898 + 4.1414) * 43758.5453, 1.0)
+	var b_hash := fposmod(sin(float(slot_index) * 78.233 + 1.913) * 28461.1234, 1.0)
+	if is_gk:
+		height_scale = lerpf(1.01, 1.05, h_hash)
+		build_scale = lerpf(0.99, 1.03, b_hash)
+	else:
+		height_scale = lerpf(0.96, 1.045, h_hash)
+		build_scale = lerpf(0.97, 1.04, b_hash)
+
+	if model_pivot:
+		model_pivot.scale = Vector3(build_scale, height_scale, build_scale)
+	if contact_shadow:
+		contact_shadow.scale = Vector3(build_scale, 1.0, build_scale)
 
 	if number_label:
 		number_label.text = str(jersey_number)
+		number_label.position.y = 2.08 * height_scale
 		number_label.modulate = Color("#ffd54f") if is_gk else Color(1.0, 1.0, 1.0, 0.96)
 
 	ensure_jersey_atlas(get_parent())
@@ -289,6 +354,160 @@ func setup_player(p_slot_index: int) -> void:
 	_setup_visual_rig()
 	_setup_back_number()
 	_apply_kit_uniforms()
+
+func setup_custom_role(
+	p_seed_idx: int,
+	p_primary: Color,
+	p_secondary: Color,
+	p_shorts: Color,
+	p_trim: Color,
+	p_label_text: String = "",
+	p_label_color: Color = Color(1.0, 1.0, 1.0, 0.92)
+) -> void:
+	slot_index = p_seed_idx
+	is_custom_role = true
+	is_home = true
+	is_gk = false
+	is_captain = false
+	jersey_number = 0
+	kit_primary = p_primary
+	kit_secondary = p_secondary
+	shorts_color = p_shorts
+	trim_color = p_trim
+	kit_pattern = KIT_PATTERN_PLAIN_OFFICIAL
+	skin_tone = SKIN_PALETTE[(p_seed_idx * 5 + 2) % SKIN_PALETTE.size()]
+	boot_color = BOOT_PALETTE[0] # Classic matte black boots for officials/subs
+
+	var h_hash := fposmod(sin(float(p_seed_idx + 31) * 12.9898 + 4.1414) * 43758.5453, 1.0)
+	var b_hash := fposmod(sin(float(p_seed_idx + 31) * 78.233 + 1.913) * 28461.1234, 1.0)
+	height_scale = lerpf(0.97, 1.03, h_hash)
+	build_scale = lerpf(0.97, 1.03, b_hash)
+
+	if model_pivot:
+		model_pivot.scale = Vector3(build_scale, height_scale, build_scale)
+	if contact_shadow:
+		contact_shadow.scale = Vector3(build_scale, 1.0, build_scale)
+
+	if number_label:
+		number_label.text = p_label_text
+		number_label.position.y = 2.08 * height_scale
+		number_label.modulate = p_label_color
+		number_label.visible = (p_label_text != "")
+
+	_ensure_shared_assets()
+	_setup_visual_rig()
+	_apply_kit_uniforms()
+	if back_number_mesh and is_instance_valid(back_number_mesh):
+		back_number_mesh.visible = false
+
+func attach_linesman_flag() -> void:
+	if linesman_flag_pivot and is_instance_valid(linesman_flag_pivot):
+		return
+	linesman_flag_pivot = Node3D.new()
+	linesman_flag_pivot.name = "LinesmanFlag"
+
+	var pole_mat := StandardMaterial3D.new()
+	pole_mat.albedo_color = Color(0.14, 0.14, 0.16, 1.0)
+	pole_mat.roughness = 0.45
+
+	var pole_mesh := CylinderMesh.new()
+	pole_mesh.top_radius = 0.011
+	pole_mesh.bottom_radius = 0.014
+	pole_mesh.height = 0.54
+	pole_mesh.radial_segments = 8
+	pole_mesh.material = pole_mat
+
+	var pole := MeshInstance3D.new()
+	pole.name = "Pole"
+	pole.mesh = pole_mesh
+	pole.position = Vector3(0.0, 0.27, 0.0)
+	pole.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	linesman_flag_pivot.add_child(pole)
+
+	if _cached_linesman_flag_mat == null:
+		var fs := Shader.new()
+		fs.code = """shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+void vertex() {
+	float pin = smoothstep(0.0, 1.0, UV.x);
+	VERTEX.z += sin(UV.x * 8.0 - TIME * 7.5 + UV.y * 2.0) * 0.032 * pin;
+}
+void fragment() {
+	float cx = step(0.5, fract(UV.x * 2.0));
+	float cy = step(0.5, fract(UV.y * 2.0));
+	float check = abs(cx - cy);
+	ALBEDO = mix(vec3(1.0, 0.84, 0.06), vec3(0.98, 0.34, 0.04), check);
+	ROUGHNESS = 0.72;
+}
+"""
+		_cached_linesman_flag_mat = ShaderMaterial.new()
+		_cached_linesman_flag_mat.shader = fs
+
+	var q_mesh := QuadMesh.new()
+	q_mesh.size = Vector2(0.36, 0.28)
+	q_mesh.subdivide_width = 5
+	q_mesh.subdivide_depth = 3
+
+	var cloth := MeshInstance3D.new()
+	cloth.name = "Cloth"
+	cloth.mesh = q_mesh
+	cloth.material_override = _cached_linesman_flag_mat
+	cloth.position = Vector3(0.18, 0.40, 0.0)
+	cloth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	linesman_flag_pivot.add_child(cloth)
+
+	if using_skinned_model and skinned_root:
+		var sk := _find_first_of_type(skinned_root, "Skeleton3D") as Skeleton3D
+		var rh_idx := _find_bone_by_suffix(sk, "RightHand")
+		if sk and rh_idx >= 0:
+			hand_flag_attachment = BoneAttachment3D.new()
+			hand_flag_attachment.name = "RightHandFlagAttachment"
+			hand_flag_attachment.bone_name = sk.get_bone_name(rh_idx)
+			sk.add_child(hand_flag_attachment)
+			# Point shaft outward along RightHand local +Y axis (Mixamo fingers extend along +Y)
+			linesman_flag_pivot.position = Vector3(0.0, 0.06, 0.02)
+			linesman_flag_pivot.rotation = Vector3(0.0, 0.0, 0.0)
+			hand_flag_attachment.add_child(linesman_flag_pivot)
+			return
+
+	# Fallback rig placement
+	linesman_flag_pivot.position = Vector3(0.32, 0.96, -0.10)
+	linesman_flag_pivot.rotation = Vector3(-1.35, 0.0, 0.0)
+	model_pivot.add_child(linesman_flag_pivot)
+
+func set_linesman_flag_raised(raised: bool) -> void:
+	linesman_flag_raised = raised
+	if raised:
+		trigger_action(&"FlagRaise")
+	if not using_skinned_model and linesman_flag_pivot:
+		linesman_flag_pivot.rotation = Vector3(-0.20, 0.0, -0.15) if raised else Vector3(-1.35, 0.0, 0.0)
+		linesman_flag_pivot.position = Vector3(0.30, 1.56, -0.14) if raised else Vector3(0.32, 0.96, -0.10)
+
+func is_linesman_flag_raised() -> bool:
+	return linesman_flag_raised
+
+static func set_weather_wind(wind_strength: float) -> void:
+	var w := clampf(wind_strength, 0.0, 0.35)
+	if _cached_fallback_mat:
+		_cached_fallback_mat.set_shader_parameter("wind_strength", w)
+	for sm in _cached_skinned_mats.values():
+		if sm is ShaderMaterial:
+			(sm as ShaderMaterial).set_shader_parameter("wind_strength", w)
+
+func get_height_scale() -> float:
+	return height_scale
+
+func get_build_scale() -> float:
+	return build_scale
+
+func get_kit_pattern() -> int:
+	return kit_pattern
+
+func get_boot_color() -> Color:
+	return boot_color
+
+func is_player_captain() -> bool:
+	return is_captain
 
 func has_back_number() -> bool:
 	return back_number_mesh != null and is_instance_valid(back_number_mesh)
@@ -303,7 +522,7 @@ func get_locomotion_blend_pos() -> Vector2:
 
 func set_label_visible(p_visible: bool) -> void:
 	if number_label:
-		number_label.visible = p_visible
+		number_label.visible = p_visible and (not is_custom_role)
 
 func set_contact_shadow_opacity(opacity: float) -> void:
 	contact_shadow_base_opacity = clampf(opacity, 0.0, 0.85)
@@ -378,12 +597,48 @@ static func _get_or_create_skinned_mat(albedo_tex: Texture2D, normal_tex: Textur
 	mat.shader = KIT_SHADER
 	mat.set_shader_parameter("use_textures", albedo_tex != null)
 	mat.set_shader_parameter("has_normal_tex", normal_tex != null)
+	mat.set_shader_parameter("use_rest_custom0", true)
 	if albedo_tex:
 		mat.set_shader_parameter("albedo_tex", albedo_tex)
 	if normal_tex:
 		mat.set_shader_parameter("normal_tex", normal_tex)
 	_cached_skinned_mats[key] = mat
 	return mat
+
+static func _get_or_bake_rest_pos_mesh(src_mesh: Mesh) -> Mesh:
+	if src_mesh == null:
+		return null
+	var mid := src_mesh.get_instance_id()
+	if _cached_baked_meshes.has(mid):
+		return _cached_baked_meshes[mid] as Mesh
+
+	var out := ArrayMesh.new()
+	for s in range(src_mesh.get_surface_count()):
+		var arrs := src_mesh.surface_get_arrays(s)
+		if arrs.size() <= Mesh.ARRAY_VERTEX:
+			continue
+		var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
+		if verts.is_empty():
+			continue
+		var custom0 := PackedFloat32Array()
+		custom0.resize(verts.size() * 4)
+		for i in range(verts.size()):
+			var v := verts[i]
+			var o := i * 4
+			custom0[o + 0] = v.x
+			custom0[o + 1] = v.y
+			custom0[o + 2] = v.z
+			custom0[o + 3] = 1.0
+		arrs[Mesh.ARRAY_CUSTOM0] = custom0
+		var prim := Mesh.PRIMITIVE_TRIANGLES
+		var flags := (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+		out.add_surface_from_arrays(prim, arrs, [], {}, flags)
+		var orig_mat := src_mesh.surface_get_material(s)
+		if orig_mat:
+			out.surface_set_material(s, orig_mat)
+
+	_cached_baked_meshes[mid] = out
+	return out
 
 static func _collect_mesh_instances(node: Node, out: Array[MeshInstance3D]) -> void:
 	if node is MeshInstance3D:
@@ -535,6 +790,9 @@ func _build_shared_animation_library(sk: Skeleton3D, base_ap: AnimationPlayer, s
 	if not lib.has_animation("Celebrate"):
 		fallback_notes.append("Celebrate<-procedural")
 		lib.add_animation("Celebrate", _build_procedural_celebrate(sk, sk_rel_path))
+
+	if not lib.has_animation("FlagRaise"):
+		lib.add_animation("FlagRaise", _build_procedural_flag_raise(sk, sk_rel_path))
 
 	for req in ["Pass", "Shoot", "Tackle", "GK_Dive_Left", "GK_Dive_Right"]:
 		if not lib.has_animation(req):
@@ -756,6 +1014,64 @@ static func _build_procedural_celebrate(sk: Skeleton3D, sk_rel_path: String = "S
 	add_rot.call("RightForeArm", [[0.0, Vector3.ZERO], [0.25, Vector3(0.0, 0.0, 18.0)], [1.8, Vector3.ZERO]])
 	return anim
 
+static func _build_procedural_flag_raise(sk: Skeleton3D, sk_rel_path: String = "Skeleton3D") -> Animation:
+	var anim := Animation.new()
+	anim.length = 2.2
+	anim.loop_mode = Animation.LOOP_NONE
+	if not sk:
+		return anim
+
+	# Apply rotation deltas strictly in skeleton/character space (+Z forward, +Y up, -X right, +X left)
+	var add_global_rot := func(bone_suffix: String, keys: Array) -> void:
+		var idx := _find_bone_by_suffix(sk, bone_suffix)
+		if idx < 0:
+			return
+		var actual_name := sk.get_bone_name(idx)
+		var l_rest := sk.get_bone_rest(idx).basis.orthonormalized()
+		var g_rest := sk.get_bone_global_rest(idx).basis.orthonormalized()
+		var g_rest_inv := g_rest.inverse()
+		var t := anim.add_track(Animation.TYPE_ROTATION_3D)
+		anim.track_set_path(t, NodePath(sk_rel_path + ":" + actual_name))
+		for pair in keys:
+			var kt: float = float(pair[0])
+			var d_global: Basis = pair[1]
+			var dl := g_rest_inv * d_global * g_rest
+			var l_pose := (l_rest * dl).orthonormalized()
+			anim.rotation_track_insert_key(t, kt, l_pose.get_rotation_quaternion())
+
+	var r_arm_rest := Basis(Vector3.BACK, deg_to_rad(76.0)) # relaxed down at right hip
+	var r_arm_up := Basis(Vector3.RIGHT, deg_to_rad(14.0)) * Basis(Vector3.BACK, deg_to_rad(-76.0)) # straight overhead & slightly forward
+	var l_arm_down := Basis(Vector3.RIGHT, deg_to_rad(-6.0)) * Basis(Vector3.BACK, deg_to_rad(-76.0)) # relaxed down at left hip
+	var l_fore_soft := Basis(Vector3.RIGHT, deg_to_rad(-18.0))
+	var r_fore_soft := Basis(Vector3.RIGHT, deg_to_rad(4.0))
+
+	add_global_rot.call("RightArm", [
+		[0.0, r_arm_rest],
+		[0.24, r_arm_up],
+		[1.82, r_arm_up],
+		[2.20, r_arm_rest],
+	])
+	add_global_rot.call("RightForeArm", [
+		[0.0, r_fore_soft],
+		[0.24, Basis.IDENTITY],
+		[1.82, Basis.IDENTITY],
+		[2.20, r_fore_soft],
+	])
+	# Explicitly key LeftArm/LeftForeArm down at side so OneShot never leaves LeftArm in T-pose
+	add_global_rot.call("LeftArm", [
+		[0.0, l_arm_down],
+		[0.24, l_arm_down],
+		[1.82, l_arm_down],
+		[2.20, l_arm_down],
+	])
+	add_global_rot.call("LeftForeArm", [
+		[0.0, l_fore_soft],
+		[0.24, l_fore_soft],
+		[1.82, l_fore_soft],
+		[2.20, l_fore_soft],
+	])
+	return anim
+
 func _setup_visual_rig() -> void:
 	if _cached_char_scene == null or _cached_anim_lib == null:
 		using_skinned_model = false
@@ -800,6 +1116,11 @@ func _configure_skinned_meshes(root_node: Node) -> void:
 		if part_cls == PART_EYELASH and _cached_eyelash_mat:
 			mi.material_override = _cached_eyelash_mat
 			continue
+
+		if part_cls <= 4 and mi.mesh:
+			var baked := _get_or_bake_rest_pos_mesh(mi.mesh)
+			if baked:
+				mi.mesh = baked
 
 		var surf_cnt := mi.mesh.get_surface_count() if mi.mesh else 0
 		if surf_cnt <= 1:
@@ -914,6 +1235,8 @@ func _build_animation_tree() -> void:
 	anim_tree.set(&"parameters/ActionTimeScale/scale", 1.0)
 
 func _apply_kit_uniforms() -> void:
+	cloth_meshes.clear()
+	var armband_val := 1.0 if is_captain else 0.0
 	var apply_to := func(mi: MeshInstance3D, pmode: int = -1) -> void:
 		if not mi:
 			return
@@ -921,6 +1244,11 @@ func _apply_kit_uniforms() -> void:
 		mi.set_instance_shader_parameter("kit_secondary", kit_secondary)
 		mi.set_instance_shader_parameter("shorts_color", shorts_color)
 		mi.set_instance_shader_parameter("skin_tone", skin_tone)
+		mi.set_instance_shader_parameter("trim_color", trim_color)
+		mi.set_instance_shader_parameter("boot_color", boot_color)
+		mi.set_instance_shader_parameter("kit_pattern", kit_pattern)
+		mi.set_instance_shader_parameter("armband_enabled", armband_val)
+		mi.set_instance_shader_parameter("run_speed", 0.0)
 		if pmode >= 0:
 			mi.set_instance_shader_parameter("part_mode", pmode)
 
@@ -931,19 +1259,24 @@ func _apply_kit_uniforms() -> void:
 			var part_cls := _classify_mesh_part(mi.name)
 			if part_cls != PART_HAIR and part_cls != PART_EYELASH:
 				apply_to.call(mi, -1)
+				if part_cls == 0 or part_cls == 1:
+					cloth_meshes.append(mi)
 	elif _cached_fallback_mat:
 		if torso_mesh:
 			torso_mesh.material_override = _cached_fallback_mat
 			apply_to.call(torso_mesh, 0)
+			cloth_meshes.append(torso_mesh)
 		if shorts_mesh:
 			shorts_mesh.material_override = _cached_fallback_mat
 			apply_to.call(shorts_mesh, 1)
+			cloth_meshes.append(shorts_mesh)
 		if head_mesh:
 			head_mesh.material_override = _cached_fallback_mat
 			apply_to.call(head_mesh, 3)
 		if facing_cone:
 			facing_cone.material_override = _cached_fallback_mat
 			apply_to.call(facing_cone, 2)
+	last_flutter_speed = 0.0
 
 func update_motion(
 	delta: float,
@@ -991,6 +1324,12 @@ func update_motion(
 		var alpha := 1.0 - exp(-12.0 * clampf(delta, 0.001, 0.1))
 		smoothed_loco_vec = smoothed_loco_vec.lerp(target_loco, alpha)
 		smoothed_speed = lerpf(smoothed_speed, clampf(target_speed, 0.0, 9.5), alpha)
+
+	if p_discontinuous or absf(smoothed_speed - last_flutter_speed) >= 0.25:
+		last_flutter_speed = smoothed_speed
+		for cm in cloth_meshes:
+			if cm and is_instance_valid(cm):
+				cm.set_instance_shader_parameter("run_speed", smoothed_speed)
 
 	# Drive active one-shot countdown & Trip -> StandingUp follow-up chaining
 	if is_playback_active:

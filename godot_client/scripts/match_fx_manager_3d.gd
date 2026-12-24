@@ -1,6 +1,8 @@
 extends Node3D
 class_name MatchFXManager3D
 
+signal ball_bounced_hard(pos_3d: Vector3, intensity: float)
+
 const BALL_TRAIL_SHADER: Shader = preload("res://shaders/ball_trail.gdshader")
 const GraphicsSettingsScript = preload("res://scripts/graphics_settings_3d.gd")
 
@@ -8,6 +10,10 @@ const TRAIL_MAX_POINTS: int = 12
 const TRAIL_SPEED_MIN: float = 19.0
 const TRAIL_SPEED_FULL: float = 30.0
 const HARD_BOUNCE_VZ: float = -4.0
+const ROOSTER_TAIL_SPEED_MIN: float = 11.0
+const ROOSTER_TAIL_WETNESS_MIN: float = 0.45
+const ROOSTER_TAIL_MAX_Z: float = 0.25
+const BREATH_POOL_SIZE: int = 6
 
 var home_net_mat: ShaderMaterial = null
 var away_net_mat: ShaderMaterial = null
@@ -33,6 +39,8 @@ var prev_ball_vz: float = 0.0
 var has_prev_ball_fx: bool = false
 var last_playback_speed: float = 1.0
 var rain_requested: bool = false
+var current_wetness: float = 0.0
+var is_night_cold: bool = false
 var current_fx_level: int = 1
 var current_rain_count: int = 2600
 var current_splash_count: int = 460
@@ -50,6 +58,17 @@ var pyro_confetti_west: Array[GPUParticles3D] = []
 var pyro_smoke_west: Array[GPUParticles3D] = []
 var pyro_confetti_east: Array[GPUParticles3D] = []
 var pyro_smoke_east: Array[GPUParticles3D] = []
+var pyro_lights_west: Array[OmniLight3D] = []
+var pyro_lights_east: Array[OmniLight3D] = []
+var pyro_light_active_east: bool = false
+var pyro_light_color: Color = Color(0.14, 0.56, 0.96)
+var pyro_light_peak: float = 11.0
+
+var rooster_tail_fx: GPUParticles3D = null
+var rooster_tail_active: bool = false
+var breath_pool: Array[GPUParticles3D] = []
+var breath_slot_timers: Array[float] = []
+var breath_active_count: int = 0
 
 var rain_particles: GPUParticles3D = null
 var splash_particles: GPUParticles3D = null
@@ -75,6 +94,8 @@ func setup(home_goal: Node3D, away_goal: Node3D) -> void:
 	_setup_woodwork_fx()
 	_setup_pyro_emitters()
 	_setup_rain_rig()
+	_setup_rooster_tail_fx()
+	_setup_breath_plumes()
 	reset_all(0)
 
 func _setup_goal_net_materials(home_goal: Node3D, away_goal: Node3D) -> void:
@@ -324,6 +345,116 @@ func _setup_pyro_emitters() -> void:
 			add_child(smk)
 			s_list.append(smk)
 
+		# 2 shadowless dynamic OmniLight3D flashes behind each goal illuminating net, posts, keeper & wet turf
+		var l_list := pyro_lights_east if is_east else pyro_lights_west
+		var light_x := 55.2 if is_east else -55.2
+		for lz in [-6.2, 6.2]:
+			var omni := OmniLight3D.new()
+			omni.name = "PyroLight_%s_%s" % [tag, "N" if lz < 0.0 else "S"]
+			omni.position = Vector3(light_x, 2.8, lz)
+			omni.omni_range = 44.0
+			omni.omni_attenuation = 1.15
+			omni.light_energy = 0.0
+			omni.shadow_enabled = false
+			omni.visible = false
+			add_child(omni)
+			l_list.append(omni)
+
+func _setup_rooster_tail_fx() -> void:
+	var spray_mesh := QuadMesh.new()
+	spray_mesh.size = Vector2(0.28, 0.28)
+	var spray_mat := StandardMaterial3D.new()
+	spray_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spray_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	spray_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	spray_mat.albedo_texture = soft_puff_tex
+	spray_mat.vertex_color_use_as_albedo = true
+	spray_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	spray_mesh.material = spray_mat
+
+	var s_grad := Gradient.new()
+	s_grad.set_color(0, Color(0.86, 0.93, 1.0, 0.42))
+	s_grad.add_point(0.4, Color(0.80, 0.89, 1.0, 0.22))
+	s_grad.set_color(1, Color(0.76, 0.86, 0.98, 0.0))
+	var s_ramp := GradientTexture1D.new()
+	s_ramp.gradient = s_grad
+
+	rooster_tail_fx = GPUParticles3D.new()
+	rooster_tail_fx.name = "BallRoosterTail"
+	rooster_tail_fx.amount = 56
+	rooster_tail_fx.lifetime = 0.44
+	rooster_tail_fx.emitting = false
+	rooster_tail_fx.local_coords = false
+	rooster_tail_fx.visibility_aabb = AABB(Vector3(-8.0, -2.0, -8.0), Vector3(16.0, 8.0, 16.0))
+	rooster_tail_fx.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rooster_tail_fx.draw_pass_1 = spray_mesh
+
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = 0.08
+	pm.direction = Vector3(-1.0, 0.48, 0.0)
+	pm.spread = 28.0
+	pm.initial_velocity_min = 2.6
+	pm.initial_velocity_max = 6.2
+	pm.gravity = Vector3(0.0, -10.5, 0.0)
+	pm.scale_min = 0.45
+	pm.scale_max = 1.35
+	pm.color_ramp = s_ramp
+	rooster_tail_fx.process_material = pm
+	add_child(rooster_tail_fx)
+
+func _setup_breath_plumes() -> void:
+	breath_pool.clear()
+	breath_slot_timers.clear()
+	breath_slot_timers.resize(22)
+	for s in range(22):
+		breath_slot_timers[s] = fposmod(float(s) * 0.73, 2.2)
+
+	var puff_mesh := QuadMesh.new()
+	puff_mesh.size = Vector2(0.30, 0.30)
+	var puff_mat := StandardMaterial3D.new()
+	puff_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	puff_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	puff_mat.albedo_texture = soft_puff_tex
+	puff_mat.vertex_color_use_as_albedo = true
+	puff_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	puff_mesh.material = puff_mat
+
+	var b_grad := Gradient.new()
+	b_grad.set_color(0, Color(0.92, 0.96, 1.0, 0.24))
+	b_grad.add_point(0.5, Color(0.90, 0.94, 1.0, 0.14))
+	b_grad.set_color(1, Color(0.90, 0.94, 1.0, 0.0))
+	var b_ramp := GradientTexture1D.new()
+	b_ramp.gradient = b_grad
+
+	for i in range(BREATH_POOL_SIZE):
+		var bp := GPUParticles3D.new()
+		bp.name = "BreathPlume_%d" % i
+		bp.amount = 6
+		bp.lifetime = 0.95
+		bp.one_shot = true
+		bp.explosiveness = 0.28
+		bp.emitting = false
+		bp.local_coords = false
+		bp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bp.draw_pass_1 = puff_mesh
+
+		var pm := ParticleProcessMaterial.new()
+		pm.direction = Vector3(0.0, 0.35, 1.0)
+		pm.spread = 22.0
+		pm.initial_velocity_min = 0.45
+		pm.initial_velocity_max = 0.95
+		pm.gravity = Vector3(0.0, 0.55, 0.0)
+		pm.damping_min = 0.65
+		pm.damping_max = 1.15
+		pm.scale_min = 0.55
+		pm.scale_max = 1.35
+		pm.color_ramp = b_ramp
+		bp.process_material = pm
+		add_child(bp)
+		breath_pool.append(bp)
+
 func _setup_rain_rig() -> void:
 	# Crossed dual-quad mesh guarantees rain streaks remain crisp from every camera angle
 	var rain_mesh := _build_crossed_rain_quad(0.014, 1.55)
@@ -482,11 +613,26 @@ func apply_quality_config(cfg: Dictionary) -> void:
 	for s in pyro_smoke_east:
 		if s.amount != smk_amt:
 			s.amount = smk_amt
+	if rooster_tail_fx:
+		var r_amt := 24 if current_fx_level == 0 else (56 if current_rain_count <= 2600 else 72)
+		if rooster_tail_fx.amount != r_amt:
+			rooster_tail_fx.amount = r_amt
 
-func set_weather_atmosphere(rain_active: bool, net_wind: float, net_sheen: float) -> void:
+func set_weather_atmosphere(
+	rain_active: bool,
+	net_wind: float,
+	net_sheen: float,
+	wetness: float = -1.0,
+	night_cold: bool = false
+) -> void:
 	rain_requested = rain_active
 	current_net_wind = net_wind
 	current_net_sheen = net_sheen
+	if wetness >= 0.0:
+		current_wetness = clampf(wetness, 0.0, 1.0)
+	else:
+		current_wetness = 0.85 if rain_active else 0.0
+	is_night_cold = night_cold or rain_active
 	_apply_net_atmosphere()
 	_sync_rain_emitting()
 
@@ -525,13 +671,22 @@ func _process(delta: float) -> void:
 
 	if goal_flash_timer > 0.0:
 		goal_flash_timer = maxf(0.0, goal_flash_timer - delta)
-		var env := clampf(goal_flash_timer / 0.85, 0.0, 1.0)
-		var pulse := 0.55 + 0.45 * sin((goal_flash_duration - goal_flash_timer) * 14.0)
+		var elapsed := goal_flash_duration - goal_flash_timer
+		var env := clampf(goal_flash_timer / 0.90, 0.0, 1.0)
+		var pulse := 0.55 + 0.45 * sin(elapsed * 14.0)
 		RenderingServer.global_shader_parameter_set("goal_flash_strength", env * pulse)
+		var light_flicker := 0.62 + 0.38 * (0.65 * sin(elapsed * 17.0) + 0.35 * sin(elapsed * 31.0))
+		var target_lights := pyro_lights_east if pyro_light_active_east else pyro_lights_west
+		for omni in target_lights:
+			if omni:
+				omni.visible = not is_headless
+				omni.light_color = pyro_light_color
+				omni.light_energy = pyro_light_peak * env * clampf(light_flicker, 0.25, 1.15)
 		if goal_flash_timer <= 0.0:
 			goal_flash_team = -1
 			RenderingServer.global_shader_parameter_set("goal_flash_team", -1)
 			RenderingServer.global_shader_parameter_set("goal_flash_strength", 0.0)
+			_turn_off_pyro_lights()
 
 func reset_all(target_tick: int = 0) -> void:
 	home_impact_age = 10.0
@@ -572,6 +727,39 @@ func reset_all(target_tick: int = 0) -> void:
 		s.emitting = false
 	for s in pyro_smoke_east:
 		s.emitting = false
+	_turn_off_pyro_lights()
+	rooster_tail_active = false
+	if rooster_tail_fx:
+		rooster_tail_fx.emitting = false
+	breath_active_count = 0
+	for bp in breath_pool:
+		bp.emitting = false
+
+func _turn_off_pyro_lights() -> void:
+	for omni in pyro_lights_west:
+		if omni:
+			omni.light_energy = 0.0
+			omni.visible = false
+	for omni in pyro_lights_east:
+		if omni:
+			omni.light_energy = 0.0
+			omni.visible = false
+
+func is_pyro_light_active(is_away_goal: bool) -> bool:
+	var target_lights := pyro_lights_east if is_away_goal else pyro_lights_west
+	return (not target_lights.is_empty()) and goal_flash_timer > 0.0 and (pyro_light_active_east == is_away_goal)
+
+func get_pyro_light_energy(is_away_goal: bool) -> float:
+	var target_lights := pyro_lights_east if is_away_goal else pyro_lights_west
+	if target_lights.is_empty() or target_lights[0] == null:
+		return 0.0
+	return target_lights[0].light_energy
+
+func is_rooster_tail_active() -> bool:
+	return rooster_tail_active
+
+func get_breath_active_count() -> int:
+	return breath_active_count
 
 func update_match_progress(tick: int) -> void:
 	var prog := clampf(float(tick) / 108000.0, 0.0, 1.0)
@@ -622,7 +810,34 @@ func update_ball_and_rain(
 			trail_mesh.clear_surfaces()
 		has_prev_ball_fx = false
 		prev_ball_vz = 0.0
+		rooster_tail_active = false
+		if rooster_tail_fx:
+			rooster_tail_fx.emitting = false
 		return
+
+	# Wet-turf ball water rooster-tail spray (> 11 m/s on wet grass)
+	var prev_xz_delta := Vector3(p_ball_sim.x - prev_ball_pos.x, 0.0, -(p_ball_sim.y - prev_ball_pos.y))
+	var want_rooster := (
+		current_wetness > ROOSTER_TAIL_WETNESS_MIN
+		and p_ball_sim.z < ROOSTER_TAIL_MAX_Z
+		and p_ball_speed > ROOSTER_TAIL_SPEED_MIN
+		and p_is_playing
+		and p_playback_speed <= 4.0
+	)
+	rooster_tail_active = want_rooster
+	if rooster_tail_fx:
+		if want_rooster and not is_headless:
+			var vel_dir := prev_xz_delta.normalized() if (has_prev_ball_fx and prev_xz_delta.length_squared() > 0.0001) else Vector3.RIGHT
+			rooster_tail_fx.global_position = Vector3(p_ball_3d.x, 0.05, p_ball_3d.z) - vel_dir * 0.08
+			var pm := rooster_tail_fx.process_material as ParticleProcessMaterial
+			if pm:
+				var back_dir := (-vel_dir + Vector3(0.0, 0.45, 0.0)).normalized()
+				pm.direction = back_dir
+				pm.initial_velocity_min = clampf(p_ball_speed * 0.18, 2.0, 5.2)
+				pm.initial_velocity_max = clampf(p_ball_speed * 0.34, 3.8, 9.0)
+			rooster_tail_fx.emitting = true
+		else:
+			rooster_tail_fx.emitting = false
 
 	# Hard bounce detection (turf & chalk dust puff)
 	var dt := clampf(get_process_delta_time(), 0.001, 0.1)
@@ -631,6 +846,7 @@ func update_ball_and_rain(
 		var est_vz := (p_ball_sim.z - prev_ball_pos.z) / sim_dt
 		if prev_ball_vz <= HARD_BOUNCE_VZ and p_ball_sim.z <= 0.14 and bounce_cooldown <= 0.0:
 			trigger_turf_burst(Vector3(p_ball_3d.x, 0.04, p_ball_3d.z), 0.75)
+			emit_signal("ball_bounced_hard", Vector3(p_ball_3d.x, 0.0, p_ball_3d.z), clampf(absf(prev_ball_vz) / 10.0, 0.5, 1.2))
 			if _is_near_pitch_line(p_ball_3d.x, p_ball_3d.z, 0.8):
 				trigger_chalk_puff(Vector3(p_ball_3d.x, 0.05, p_ball_3d.z))
 			bounce_cooldown = 0.14
@@ -758,11 +974,79 @@ func trigger_woodwork_hit(world_pos: Vector3) -> void:
 	woodwork_fx.restart()
 	woodwork_fx.emitting = true
 
+func update_cold_breath(
+	dt: float,
+	player_nodes: Array,
+	active_cam: Camera3D,
+	p_play_state: int,
+	p_playback_speed: float,
+	p_is_playing: bool,
+	p_discontinuous: bool
+) -> void:
+	if p_discontinuous or not is_night_cold or not p_is_playing or p_playback_speed > 2.0 or current_fx_level < 1:
+		breath_active_count = 0
+		for bp in breath_pool:
+			bp.emitting = false
+		return
+
+	var cam_pos := active_cam.global_position if active_cam else Vector3(0.0, 22.0, 38.0)
+	var is_celeb_state := (p_play_state == 5)
+
+	# Collect eligible players (slow/catching breath or celebrating) sorted by distance to camera
+	var candidates: Array[Dictionary] = []
+	for i in range(player_nodes.size()):
+		var pn: Node3D = player_nodes[i]
+		if pn == null:
+			continue
+		var spd := float(pn.get("smoothed_speed")) if "smoothed_speed" in pn else 0.0
+		var act: StringName = pn.get("active_action") if "active_action" in pn else &""
+		if spd < 3.5 or is_celeb_state or act == &"Celebrate":
+			candidates.append({
+				"slot": i,
+				"node": pn,
+				"dist_sq": pn.global_position.distance_squared_to(cam_pos),
+			})
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["dist_sq"]) < float(b["dist_sq"])
+	)
+
+	var take := mini(BREATH_POOL_SIZE, candidates.size())
+	breath_active_count = take
+	for k in range(take):
+		var c := candidates[k]
+		var slot: int = int(c["slot"])
+		var pn: Node3D = c["node"]
+		breath_slot_timers[slot] = breath_slot_timers[slot] - dt * p_playback_speed
+		if breath_slot_timers[slot] <= 0.0:
+			breath_slot_timers[slot] = 1.85 + fposmod(float(slot) * 0.37, 0.85)
+			if not is_headless and k < breath_pool.size():
+				var h_scale := float(pn.get("height_scale")) if "height_scale" in pn else 1.0
+				var fwd := -pn.global_transform.basis.z
+				var bp := breath_pool[k]
+				bp.global_position = pn.global_position + Vector3(0.0, 1.56 * h_scale, 0.0) + fwd * 0.14
+				var pm := bp.process_material as ParticleProcessMaterial
+				if pm:
+					pm.direction = (fwd * 0.72 + Vector3(0.0, 0.42, 0.0)).normalized()
+				bp.restart()
+				bp.emitting = true
+
 func trigger_goal_pyro(is_away_goal: bool, is_home_scoring_team: bool) -> void:
 	goal_flash_team = 0 if is_home_scoring_team else 1
 	goal_flash_timer = goal_flash_duration
+	pyro_light_active_east = is_away_goal
+	pyro_light_color = Color(0.14, 0.56, 0.96) if is_home_scoring_team else Color(0.92, 0.22, 0.22)
+	pyro_light_peak = 20.0 if is_night_cold else 7.5
 	RenderingServer.global_shader_parameter_set("goal_flash_team", goal_flash_team)
 	RenderingServer.global_shader_parameter_set("goal_flash_strength", 1.0)
+
+	# Immediately prime the two goal-end pyro lights
+	_turn_off_pyro_lights()
+	var target_lights := pyro_lights_east if is_away_goal else pyro_lights_west
+	for omni in target_lights:
+		if omni:
+			omni.light_color = pyro_light_color
+			omni.light_energy = pyro_light_peak
+			omni.visible = not is_headless
 
 	if is_headless:
 		return

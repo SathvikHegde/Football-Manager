@@ -75,10 +75,13 @@ const PRESET_PARAMS: Dictionary = {
 		"net_sheen": 0.22,
 		"rain_active": false,
 		"is_night": false,
+		"cloud_cover": 0.24,
+		"golden_factor": 0.0,
+		"flare_tint": Color(1.0, 0.96, 0.88),
 	},
 	WeatherPreset.GOLDEN_HOUR: {
-		"sun_pitch_deg": -17.0,
-		"sun_yaw_deg": 62.0,
+		"sun_pitch_deg": -24.0,
+		"sun_yaw_deg": 148.0,
 		"sun_color": Color(1.0, 0.80, 0.54),
 		"sun_energy": 1.72,
 		"shadow_opacity": 0.80,
@@ -113,6 +116,9 @@ const PRESET_PARAMS: Dictionary = {
 		"net_sheen": 0.34,
 		"rain_active": false,
 		"is_night": false,
+		"cloud_cover": 0.18,
+		"golden_factor": 1.0,
+		"flare_tint": Color(1.0, 0.78, 0.44),
 	},
 	WeatherPreset.OVERCAST: {
 		"sun_pitch_deg": -60.0,
@@ -151,6 +157,9 @@ const PRESET_PARAMS: Dictionary = {
 		"net_sheen": 0.28,
 		"rain_active": false,
 		"is_night": false,
+		"cloud_cover": 0.42,
+		"golden_factor": 0.0,
+		"flare_tint": Color(0.88, 0.92, 0.98),
 	},
 	WeatherPreset.FLOODLIT_NIGHT: {
 		"sun_pitch_deg": -52.0,
@@ -189,6 +198,9 @@ const PRESET_PARAMS: Dictionary = {
 		"net_sheen": 0.64,
 		"rain_active": false,
 		"is_night": true,
+		"cloud_cover": 0.0,
+		"golden_factor": 0.0,
+		"flare_tint": Color(0.72, 0.86, 1.0),
 	},
 	WeatherPreset.NIGHT_RAIN: {
 		"sun_pitch_deg": -52.0,
@@ -227,6 +239,9 @@ const PRESET_PARAMS: Dictionary = {
 		"net_sheen": 0.68,
 		"rain_active": true,
 		"is_night": true,
+		"cloud_cover": 0.0,
+		"golden_factor": 0.0,
+		"flare_tint": Color(0.68, 0.84, 1.0),
 	},
 }
 
@@ -241,6 +256,14 @@ var cone_mats: Array[ShaderMaterial] = []
 var current_preset: WeatherPreset = WeatherPreset.CRISP_DAYLIGHT
 var current_quality_cfg: Dictionary = {}
 var current_wetness: float = 0.0
+
+func _exit_tree() -> void:
+	if reflection_probe and is_instance_valid(reflection_probe):
+		reflection_probe.visible = false
+		if reflection_probe.get_parent() == self:
+			remove_child(reflection_probe)
+		reflection_probe.free()
+		reflection_probe = null
 
 func setup(p_world_env: WorldEnvironment, p_sun_light: DirectionalLight3D, p_stadium: Node) -> void:
 	world_env = p_world_env
@@ -359,6 +382,21 @@ func get_net_wind() -> float:
 func get_net_sheen() -> float:
 	return float((PRESET_PARAMS[current_preset] as Dictionary)["net_sheen"])
 
+func get_cloud_cover() -> float:
+	return float((PRESET_PARAMS[current_preset] as Dictionary).get("cloud_cover", 0.0))
+
+func get_golden_factor() -> float:
+	return float((PRESET_PARAMS[current_preset] as Dictionary).get("golden_factor", 0.0))
+
+func get_flare_tint() -> Color:
+	return (PRESET_PARAMS[current_preset] as Dictionary).get("flare_tint", Color(0.76, 0.88, 1.0)) as Color
+
+func get_night_factor() -> float:
+	return 1.0 if is_night_preset() else 0.0
+
+func get_rain_factor() -> float:
+	return 1.0 if is_rain_active() else 0.0
+
 func _apply_current_state(rebake_probe: bool) -> void:
 	var p: Dictionary = PRESET_PARAMS[current_preset]
 	var cfg := current_quality_cfg
@@ -366,6 +404,7 @@ func _apply_current_state(rebake_probe: bool) -> void:
 
 	current_wetness = float(p["wetness"])
 	RenderingServer.global_shader_parameter_set("surface_wetness", current_wetness)
+	RenderingServer.global_shader_parameter_set("cloud_cover", float(p.get("cloud_cover", 0.0)))
 
 	if world_env and world_env.environment:
 		var env := world_env.environment
@@ -448,6 +487,14 @@ func _apply_current_state(rebake_probe: bool) -> void:
 			stadium.set_weather_wind(float(p["net_wind"]))
 		if stadium.has_method("set_night_factor"):
 			stadium.set_night_factor(1.0 if bool(p["is_night"]) else 0.0)
+		if stadium.has_method("set_truss_shadows_enabled"):
+			var truss_lvl := int(cfg.get("truss_shadows_level", 0))
+			var allow_truss := false
+			if truss_lvl >= 2:
+				allow_truss = (current_preset == WeatherPreset.GOLDEN_HOUR or current_preset == WeatherPreset.CRISP_DAYLIGHT)
+			elif truss_lvl == 1:
+				allow_truss = (current_preset == WeatherPreset.GOLDEN_HOUR)
+			stadium.set_truss_shadows_enabled(allow_truss)
 
 	var cone_int := float(p["cone_intensity"])
 	var cone_col: Color = p["cone_color"]

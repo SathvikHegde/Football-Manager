@@ -3,11 +3,14 @@ class_name AnimationDirector
 
 signal crowd_excitement_pulsed(intensity: float, duration_sec: float)
 signal goal_celebration_triggered(scorer_slot: int, duration_sec: float)
-signal goal_replay_requested(goal_frame: int, scorer_slot: int, is_away_goal: bool, home_scored: bool)
+signal goal_replay_requested(goal_frame: int, scorer_slot: int, is_away_goal: bool, home_scored: bool, is_own_goal: bool)
 signal net_impact_triggered(is_away_goal: bool, pos_3d: Vector3, dir_3d: Vector3, strength: float)
 signal turf_burst_triggered(pos_3d: Vector3, intensity: float)
 signal woodwork_hit_triggered(pos_3d: Vector3)
 signal goal_pyro_triggered(is_away_goal: bool, is_home_scoring_team: bool)
+signal scuff_tackle_triggered(slot: int, pos_3d: Vector3)
+signal scuff_gk_dive_triggered(slot: int, pos_3d: Vector3, is_right: bool)
+signal linesman_flag_triggered(pos_3d: Vector3, duration_sec: float)
 
 const FLOATS_PER_EVENT: int = 6
 
@@ -133,10 +136,47 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				"celebrate_cam": true,
 				"is_away_goal": is_away_goal,
 				"home_scored": home_scored,
+				"is_own_goal": is_own_goal,
 				"net_pos": net_hit["pos"],
 				"net_dir": net_hit["dir"],
 				"net_strength": 0.85,
 				"fx_kind": &"goal",
+			})
+			continue
+
+		if evt_type == EVT_KICKOFF:
+			atmosphere_triggers.append({
+				"trigger_tick": evt_frame,
+				"event_tick": evt_tick,
+				"event_type": evt_type,
+				"slot": primary_slot,
+				"crowd_intensity": 0.25,
+				"crowd_duration": 1.0,
+				"celebrate_cam": false,
+			})
+			continue
+		elif evt_type == EVT_HALF_TIME or evt_type == EVT_FULL_TIME:
+			atmosphere_triggers.append({
+				"trigger_tick": evt_frame,
+				"event_tick": evt_tick,
+				"event_type": evt_type,
+				"slot": primary_slot,
+				"crowd_intensity": 0.55 if evt_type == EVT_FULL_TIME else 0.30,
+				"crowd_duration": 2.0,
+				"celebrate_cam": false,
+			})
+			continue
+		elif evt_type == EVT_THROW_IN or evt_type == EVT_CORNER:
+			atmosphere_triggers.append({
+				"trigger_tick": evt_frame,
+				"event_tick": evt_tick,
+				"event_type": evt_type,
+				"slot": primary_slot,
+				"crowd_intensity": 0.0,
+				"crowd_duration": 0.0,
+				"celebrate_cam": false,
+				"fx_kind": &"flag",
+				"fx_pos": Vector3(loc_x, 0.0, -loc_y),
 			})
 			continue
 
@@ -278,7 +318,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"crowd_intensity": 0.0,
 					"crowd_duration": 0.0,
 					"celebrate_cam": false,
-					"fx_kind": &"turf",
+					"fx_kind": &"turf_tackle",
 					"fx_pos": Vector3(loc_x, 0.04, -loc_y),
 					"fx_strength": 0.85,
 				})
@@ -294,6 +334,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"action": save_action,
 					"essential": true,
 				})
+				var save_fx_kind: StringName = &"gk_dive" if (save_action == &"GK_Dive_Left" or save_action == &"GK_Dive_Right") else &""
 				atmosphere_triggers.append({
 					"trigger_tick": evt_frame,
 					"event_tick": evt_tick,
@@ -302,6 +343,9 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"crowd_intensity": 0.78,
 					"crowd_duration": 1.8,
 					"celebrate_cam": false,
+					"fx_kind": save_fx_kind,
+					"fx_pos": Vector3(loc_x, 0.04, -loc_y),
+					"is_right": (save_action == &"GK_Dive_Right"),
 				})
 
 	var sort_fn := func(a: Dictionary, b: Dictionary) -> bool:
@@ -490,15 +534,24 @@ func process_tick(
 		if fx_kind == &"goal":
 			var is_away := bool(atrig["is_away_goal"])
 			var home_sc := bool(atrig["home_scored"])
+			var is_og := bool(atrig.get("is_own_goal", false))
 			emit_signal("net_impact_triggered", is_away, atrig["net_pos"], atrig["net_dir"], float(atrig["net_strength"]))
 			emit_signal("goal_pyro_triggered", is_away, home_sc)
-			emit_signal("goal_replay_requested", atrig_tick, int(atrig["slot"]), is_away, home_sc)
+			emit_signal("linesman_flag_triggered", atrig["net_pos"], 2.8)
+			emit_signal("goal_replay_requested", atrig_tick, int(atrig["slot"]), is_away, home_sc, is_og)
 		elif fx_kind == &"woodwork":
 			var ww_away := bool(atrig["is_away_goal"])
 			emit_signal("net_impact_triggered", ww_away, atrig["net_pos"], atrig["net_dir"], float(atrig["net_strength"]))
 			emit_signal("woodwork_hit_triggered", atrig["net_pos"])
 		elif fx_kind == &"turf":
 			emit_signal("turf_burst_triggered", atrig["fx_pos"], float(atrig["fx_strength"]))
+		elif fx_kind == &"flag":
+			emit_signal("linesman_flag_triggered", atrig["fx_pos"], 2.2)
+		elif fx_kind == &"turf_tackle":
+			emit_signal("turf_burst_triggered", atrig["fx_pos"], float(atrig["fx_strength"]))
+			emit_signal("scuff_tackle_triggered", int(atrig["slot"]), atrig["fx_pos"])
+		elif fx_kind == &"gk_dive":
+			emit_signal("scuff_gk_dive_triggered", int(atrig["slot"]), atrig["fx_pos"], bool(atrig.get("is_right", true)))
 
 	last_processed_tick = current_tick
 

@@ -94,6 +94,8 @@ var camera_flashes_inst: MultiMeshInstance3D = null
 var floodlight_lamp_mats: Array[StandardMaterial3D] = []
 var floodlight_spots: Array[SpotLight3D] = []
 var floodlight_head_positions: Array[Vector3] = []
+var truss_shadow_casters: Array[MeshInstance3D] = []
+var truss_shadows_enabled: bool = false
 
 var ad_board_mat: ShaderMaterial = null
 var ribbon_led_mat: ShaderMaterial = null
@@ -102,6 +104,23 @@ var corner_flag_mat: ShaderMaterial = null
 var ultras_flag_mat: ShaderMaterial = null
 var camera_flash_mat: ShaderMaterial = null
 var skybox_glass_mat: StandardMaterial3D = null
+
+var corner_flag_holders: Array[Node3D] = []
+var corner_flag_tilt_xz: Array[Vector2] = []
+var corner_flag_vel_xz: Array[Vector2] = []
+
+var spider_cam_root: Node3D = null
+var spider_cam_pod: Node3D = null
+var spider_cam_gimbal: Node3D = null
+var spider_cam_led_mat: StandardMaterial3D = null
+var spider_cam_cables_inst: MeshInstance3D = null
+var spider_cam_cables_mesh: ImmediateMesh = null
+var spider_cam_anchors: Array[Vector3] = []
+var spider_cam_pos: Vector3 = Vector3(0.0, 19.6, -2.5)
+var spider_cam_clock: float = 0.0
+var spider_cam_last_drawn: Vector3 = Vector3(999.0, 999.0, 999.0)
+var prev_ball_for_flags: Vector3 = Vector3.ZERO
+var has_prev_ball_for_flags: bool = false
 
 var scoreboard_vp: SubViewport = null
 var sb_score_label: Label = null
@@ -140,6 +159,11 @@ func _exit_tree() -> void:
 		proc_tex = null
 	if jumbotron_mat:
 		jumbotron_mat.set_shader_parameter("screen_tex", null)
+	if spider_cam_cables_mesh:
+		spider_cam_cables_mesh.clear_surfaces()
+		spider_cam_cables_mesh = null
+	truss_shadow_casters.clear()
+	corner_flag_holders.clear()
 
 func _process(delta: float) -> void:
 	if excitement_hold_timer > 0.0:
@@ -266,9 +290,24 @@ func apply_quality_config(cfg: Dictionary) -> void:
 		var fv := mini(current_flash_target, flash_count)
 		camera_flashes_inst.multimesh.visible_instance_count = fv
 		camera_flashes_inst.visible = (fv > 0)
+	if spider_cam_root:
+		spider_cam_root.visible = (current_fx_level >= 1)
 
 func set_evening_mode(evening: bool) -> void:
 	set_floodlight_power(1.0 if evening else 0.0, evening)
+
+func set_truss_shadows_enabled(enabled: bool) -> void:
+	var target := enabled and (not is_headless)
+	if truss_shadows_enabled == target:
+		return
+	truss_shadows_enabled = target
+	var mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if target else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for mi in truss_shadow_casters:
+		if mi and is_instance_valid(mi):
+			mi.cast_shadow = mode
+
+func is_truss_shadows_enabled() -> bool:
+	return truss_shadows_enabled
 
 func set_floodlight_power(power: float, evening_look: bool) -> void:
 	var p := clampf(power, 0.0, 1.0)
@@ -357,6 +396,7 @@ func _build_stadium() -> void:
 	floodlight_lamp_mats.clear()
 	floodlight_spots.clear()
 	floodlight_head_positions.clear()
+	truss_shadow_casters.clear()
 
 	# Build cached procedural PBR materials (512x512 seamless triplets)
 	var concrete_mat := _make_pbr_mat("concrete", Color(0.92, 0.93, 0.95), 0.92, 0.0, Vector3(0.14, 0.14, 0.14), true)
@@ -476,6 +516,7 @@ func _build_stadium() -> void:
 	_build_dugouts_and_tunnel(concrete_dark_mat, steel_mat, glazing_mat, fascia_home_mat, fascia_away_mat)
 	_build_corner_flags()
 	_build_floodlight_towers(steel_mat, concrete_dark_mat)
+	_build_spider_cam(steel_mat)
 	_build_jumbotrons(steel_mat)
 	_build_stewards(rng)
 
@@ -727,8 +768,8 @@ func _build_roof_with_trusses(
 	glass.rotation.x = roof_slope
 
 	# Front roof fascia & longitudinal purlins
-	_add_box(stand, "RoofFrontTrim", Vector3(length_m + 1.0, 0.78, 0.36), Vector3(0.0, ROOF_FRONT_Y - 0.15, -ROOF_FRONT_D), fascia_mat, false)
-	_add_box(stand, "RoofMidPurlin", Vector3(length_m + 0.6, 0.45, 0.35), Vector3(0.0, ROOF_BACK_Y + 0.60, -(ROOF_FRONT_D + glass_d)), steel_mat, false)
+	truss_shadow_casters.append(_add_box(stand, "RoofFrontTrim", Vector3(length_m + 1.0, 0.78, 0.36), Vector3(0.0, ROOF_FRONT_Y - 0.15, -ROOF_FRONT_D), fascia_mat, false))
+	truss_shadow_casters.append(_add_box(stand, "RoofMidPurlin", Vector3(length_m + 0.6, 0.45, 0.35), Vector3(0.0, ROOF_BACK_Y + 0.60, -(ROOF_FRONT_D + glass_d)), steel_mat, false))
 
 	# Space-frame cantilevered steel truss ribs + rear columns
 	var truss_count := maxi(5, int(round(length_m / 15.0)))
@@ -737,8 +778,10 @@ func _build_roof_with_trusses(
 		# Top & bottom chords
 		var top_chord := _add_box(stand, "TrussTop_%d" % ti, Vector3(0.32, 0.32, roof_total_d + 0.2), Vector3(tx, mid_y + 0.05, -(ROOF_FRONT_D + roof_total_d * 0.5)), steel_mat, false)
 		top_chord.rotation.x = roof_slope
+		truss_shadow_casters.append(top_chord)
 		var bot_chord := _add_box(stand, "TrussBot_%d" % ti, Vector3(0.28, 0.28, roof_total_d - 0.8), Vector3(tx, mid_y - 1.35, -(ROOF_FRONT_D + roof_total_d * 0.5 + 0.3)), steel_mat, false)
 		bot_chord.rotation.x = roof_slope * 0.65
+		truss_shadow_casters.append(bot_chord)
 
 		# Vertical struts & diagonal X-webbing between chords (4 bays)
 		var bays := 4
@@ -750,8 +793,10 @@ func _build_roof_with_trusses(
 			var yt0 := lerpf(ROOF_FRONT_Y, ROOF_BACK_Y, t0)
 			var yb0 := lerpf(ROOF_FRONT_Y - 0.95, ROOF_BACK_Y - 1.65, t0)
 			var yt1 := lerpf(ROOF_FRONT_Y, ROOF_BACK_Y, t1)
-			_add_box(stand, "TrussPost_%d_%d" % [ti, b], Vector3(0.18, maxf(0.5, yt0 - yb0), 0.18), Vector3(tx, (yt0 + yb0) * 0.5, z0), steel_mat, false)
-			_add_strut(stand, "TrussDiag_%d_%d" % [ti, b], Vector3(tx, yb0, z0), Vector3(tx, yt1, z1), 0.14, steel_mat)
+			truss_shadow_casters.append(_add_box(stand, "TrussPost_%d_%d" % [ti, b], Vector3(0.18, maxf(0.5, yt0 - yb0), 0.18), Vector3(tx, (yt0 + yb0) * 0.5, z0), steel_mat, false))
+			var diag_mi := _add_strut(stand, "TrussDiag_%d_%d" % [ti, b], Vector3(tx, yb0, z0), Vector3(tx, yt1, z1), 0.14, steel_mat)
+			if diag_mi:
+				truss_shadow_casters.append(diag_mi)
 
 		# Rear steel support column down to ground
 		_add_box(stand, "RearCol_%d" % ti, Vector3(0.55, ROOF_BACK_Y, 0.55), Vector3(tx, ROOF_BACK_Y * 0.5, -BACK_WALL_D + 0.55), steel_mat, false)
@@ -1020,6 +1065,9 @@ func _build_corner_flags() -> void:
 	# Subdivided quad anchored along left edge (UV.x = 0 -> x = 0)
 	var flag_mesh := _build_flag_quad(0.46, 0.30, 8, 4)
 
+	corner_flag_holders.clear()
+	corner_flag_tilt_xz.clear()
+	corner_flag_vel_xz.clear()
 	var corners := [
 		Vector3(-52.5, 0.0, -34.0),
 		Vector3(-52.5, 0.0, 34.0),
@@ -1044,6 +1092,259 @@ func _build_corner_flags() -> void:
 		pennant.position = Vector3(0.02, 1.36, 0.0)
 		pennant.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		holder.add_child(pennant)
+
+		corner_flag_holders.append(holder)
+		corner_flag_tilt_xz.append(Vector2.ZERO)
+		corner_flag_vel_xz.append(Vector2.ZERO)
+
+func _build_spider_cam(steel_mat: Material) -> void:
+	spider_cam_root = Node3D.new()
+	spider_cam_root.name = "SpiderCamRig"
+	add_child(spider_cam_root)
+
+	# Anchor cables directly to the 4 real steel floodlight lattice tower masts at y = 32.0m
+	# (guarantees zero floating anchors, clears NW/NE roofs at y=22.85 by >5.4m, and stays above Broadcast lens)
+	var off := TOWER_RADIUS_FROM_CORNER * 0.70710678
+	spider_cam_anchors = [
+		Vector3(-(57.0 + off), 32.0, -(37.0 + off)),
+		Vector3((57.0 + off), 32.0, -(37.0 + off)),
+		Vector3(-(57.0 + off), 32.0, (37.0 + off)),
+		Vector3((57.0 + off), 32.0, (37.0 + off)),
+	]
+
+	spider_cam_cables_mesh = ImmediateMesh.new()
+	var cable_mat := StandardMaterial3D.new()
+	cable_mat.albedo_color = Color(0.32, 0.36, 0.42)
+	cable_mat.metallic = 0.85
+	cable_mat.roughness = 0.28
+	spider_cam_cables_inst = MeshInstance3D.new()
+	spider_cam_cables_inst.name = "SpiderCamCables"
+	spider_cam_cables_inst.mesh = spider_cam_cables_mesh
+	spider_cam_cables_inst.material_override = cable_mat
+	spider_cam_cables_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	spider_cam_root.add_child(spider_cam_cables_inst)
+
+	# Compact suspended gimbal pod (~0.68m wide)
+	spider_cam_pod = Node3D.new()
+	spider_cam_pod.name = "SpiderCamPod"
+	spider_cam_pod.position = spider_cam_pos
+	spider_cam_root.add_child(spider_cam_pod)
+
+	var body_mat := _make_mat(Color(0.14, 0.16, 0.20), 0.36, 0.55)
+	var yoke := CylinderMesh.new()
+	yoke.top_radius = 0.30
+	yoke.bottom_radius = 0.22
+	yoke.height = 0.16
+	yoke.radial_segments = 12
+	yoke.material = steel_mat
+	var yoke_mi := MeshInstance3D.new()
+	yoke_mi.mesh = yoke
+	yoke_mi.position = Vector3(0.0, 0.14, 0.0)
+	yoke_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	spider_cam_pod.add_child(yoke_mi)
+
+	# Cross stabilizer arms meeting the 4 catenary cables cleanly
+	for ang_deg in [45.0, 135.0]:
+		var arm := _add_box(spider_cam_pod, "CableArm_%d" % int(ang_deg), Vector3(0.76, 0.05, 0.07), Vector3(0.0, 0.18, 0.0), steel_mat, false)
+		arm.rotation.y = deg_to_rad(ang_deg)
+
+	spider_cam_gimbal = Node3D.new()
+	spider_cam_gimbal.name = "GimbalHead"
+	spider_cam_gimbal.position = Vector3(0.0, -0.14, 0.0)
+	spider_cam_pod.add_child(spider_cam_gimbal)
+
+	var dome_mesh := SphereMesh.new()
+	dome_mesh.radius = 0.21
+	dome_mesh.height = 0.38
+	dome_mesh.radial_segments = 14
+	dome_mesh.rings = 8
+	dome_mesh.material = body_mat
+	var dome_mi := MeshInstance3D.new()
+	dome_mi.mesh = dome_mesh
+	dome_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	spider_cam_gimbal.add_child(dome_mi)
+
+	var lens_mat := _make_mat(Color(0.05, 0.10, 0.18), 0.08, 0.90)
+	var lens_mesh := CylinderMesh.new()
+	lens_mesh.top_radius = 0.085
+	lens_mesh.bottom_radius = 0.095
+	lens_mesh.height = 0.18
+	lens_mesh.radial_segments = 12
+	lens_mesh.material = lens_mat
+	var lens_mi := MeshInstance3D.new()
+	lens_mi.mesh = lens_mesh
+	lens_mi.rotation.x = PI * 0.5
+	lens_mi.position = Vector3(0.0, -0.02, -0.18)
+	lens_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	spider_cam_gimbal.add_child(lens_mi)
+
+	# Blinking red broadcast tally LED
+	spider_cam_led_mat = StandardMaterial3D.new()
+	spider_cam_led_mat.albedo_color = Color(1.0, 0.18, 0.14)
+	spider_cam_led_mat.emission_enabled = true
+	spider_cam_led_mat.emission = Color(1.0, 0.12, 0.10)
+	spider_cam_led_mat.emission_energy_multiplier = 3.2
+	spider_cam_led_mat.roughness = 0.25
+	var led_mesh := SphereMesh.new()
+	led_mesh.radius = 0.042
+	led_mesh.height = 0.084
+	led_mesh.radial_segments = 8
+	led_mesh.rings = 4
+	led_mesh.material = spider_cam_led_mat
+	var led_mi := MeshInstance3D.new()
+	led_mi.name = "TallyLED"
+	led_mi.mesh = led_mesh
+	led_mi.position = Vector3(0.0, 0.14, 0.24)
+	led_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	spider_cam_pod.add_child(led_mi)
+
+	spider_cam_root.visible = (current_fx_level >= 1)
+	_rebuild_spider_cam_cables(spider_cam_pos)
+
+func _rebuild_spider_cam_cables(pod_pos: Vector3) -> void:
+	if not spider_cam_cables_mesh:
+		return
+	spider_cam_cables_mesh.clear_surfaces()
+	var hub := pod_pos + Vector3(0.0, 0.18, 0.0)
+	var segs := 8
+	var r := 0.015 # Whisper-slim catenary steel cable (crisp with MSAA, unobstructed sightlines)
+	spider_cam_cables_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for anchor in spider_cam_anchors:
+		var chord := anchor - hub
+		var dist := chord.length()
+		var sag_depth := clampf(dist * 0.014, 0.65, 1.35)
+		var c_dir := chord.normalized()
+		var ref_up := Vector3.UP if absf(c_dir.dot(Vector3.UP)) < 0.96 else Vector3.RIGHT
+		var side_u := ref_up.cross(c_dir).normalized() * r
+		var side_v := c_dir.cross(side_u.normalized()).normalized() * r
+		var prev_p := hub
+		for s in range(1, segs + 1):
+			var t := float(s) / float(segs)
+			var p := hub.lerp(anchor, t)
+			p.y -= sag_depth * (4.0 * t * (1.0 - t))
+			# 4-sided diamond prism tube for consistent thickness from every view angle
+			var n0 := prev_p + side_u
+			var n1 := prev_p + side_v
+			var n2 := prev_p - side_u
+			var n3 := prev_p - side_v
+			var m0 := p + side_u
+			var m1 := p + side_v
+			var m2 := p - side_u
+			var m3 := p - side_v
+			var ring_a := [n0, n1, n2, n3]
+			var ring_b := [m0, m1, m2, m3]
+			for k in range(4):
+				var kn := (k + 1) % 4
+				var a0: Vector3 = ring_a[k]
+				var a1: Vector3 = ring_a[kn]
+				var b0: Vector3 = ring_b[k]
+				var b1: Vector3 = ring_b[kn]
+				spider_cam_cables_mesh.surface_add_vertex(a0)
+				spider_cam_cables_mesh.surface_add_vertex(b0)
+				spider_cam_cables_mesh.surface_add_vertex(b1)
+				spider_cam_cables_mesh.surface_add_vertex(a0)
+				spider_cam_cables_mesh.surface_add_vertex(b1)
+				spider_cam_cables_mesh.surface_add_vertex(a1)
+			prev_p = p
+	spider_cam_cables_mesh.surface_end()
+	spider_cam_last_drawn = pod_pos
+
+func update_dynamic_props(dt: float, ball_3d: Vector3, discontinuous: bool) -> void:
+	var c_dt := clampf(dt, 0.001, 0.08)
+	spider_cam_clock += c_dt
+
+	if discontinuous:
+		reset_dynamic_props()
+
+	# 1. Overhead Spider-Cam tracking & blinking tally LED
+	if spider_cam_pod and spider_cam_root and spider_cam_root.visible:
+		var bob := sin(spider_cam_clock * 0.9) * 0.30
+		var target_pos := Vector3(
+			clampf(ball_3d.x * 0.50, -26.0, 26.0),
+			19.6 + bob,
+			clampf(ball_3d.z * 0.40 - 2.5, -16.0, 10.0)
+		)
+		if discontinuous:
+			spider_cam_pos = target_pos
+		else:
+			spider_cam_pos = spider_cam_pos.lerp(target_pos, 1.0 - exp(-2.2 * c_dt))
+		spider_cam_pod.position = spider_cam_pos
+		if spider_cam_gimbal and spider_cam_gimbal.global_position.distance_squared_to(ball_3d) > 0.04:
+			spider_cam_gimbal.look_at(ball_3d, Vector3.UP)
+		if spider_cam_led_mat:
+			var blink := 0.5 + 0.5 * sin(spider_cam_clock * 9.4)
+			spider_cam_led_mat.emission_energy_multiplier = 3.8 if blink > 0.35 else 0.15
+		if spider_cam_pos.distance_squared_to(spider_cam_last_drawn) > 0.0025:
+			_rebuild_spider_cam_cables(spider_cam_pos)
+
+	# 2. Corner flag impact bending & damped spring return
+	var ball_vel_xz := Vector2.ZERO
+	if has_prev_ball_for_flags and not discontinuous:
+		ball_vel_xz = Vector2(ball_3d.x - prev_ball_for_flags.x, ball_3d.z - prev_ball_for_flags.z)
+	prev_ball_for_flags = ball_3d
+	has_prev_ball_for_flags = true
+
+	var omega_sq := 90.0 # ~9.5 rad/s natural spring frequency
+	var damping := 6.2
+	for i in range(corner_flag_holders.size()):
+		var holder := corner_flag_holders[i]
+		if not holder:
+			continue
+		var fp := holder.position
+		var dx := fp.x - ball_3d.x
+		var dz := fp.z - ball_3d.z
+		var dist_sq := dx * dx + dz * dz
+		if dist_sq < 0.7225 and ball_3d.y < 1.55: # within 0.85m horizontally
+			var push_dir := Vector2(dx, dz)
+			if ball_vel_xz.length_squared() > 0.0004:
+				push_dir = ball_vel_xz.normalized()
+			elif push_dir.length_squared() > 0.0001:
+				push_dir = push_dir.normalized()
+			else:
+				push_dir = Vector2(1.0, 0.0)
+			var strength := clampf(1.0 - sqrt(dist_sq) / 0.85, 0.35, 1.0)
+			corner_flag_vel_xz[i] += push_dir * (7.2 * strength)
+
+		# Spring-damper integration
+		var tilt := corner_flag_tilt_xz[i]
+		var vel := corner_flag_vel_xz[i]
+		var acc := -omega_sq * tilt - damping * vel
+		vel += acc * c_dt
+		tilt += vel * c_dt
+		var mag := tilt.length()
+		if mag > 0.62:
+			tilt = tilt * (0.62 / mag)
+			vel *= 0.35
+		elif mag < 0.001 and vel.length_squared() < 0.0001:
+			tilt = Vector2.ZERO
+			vel = Vector2.ZERO
+		corner_flag_tilt_xz[i] = tilt
+		corner_flag_vel_xz[i] = vel
+		# Tilt pole toward (tilt.x, tilt.y) in XZ: rotation.z = -tilt.x, rotation.x = +tilt.y
+		holder.rotation = Vector3(tilt.y, 0.0, -tilt.x)
+
+func reset_dynamic_props() -> void:
+	has_prev_ball_for_flags = false
+	for i in range(corner_flag_holders.size()):
+		corner_flag_tilt_xz[i] = Vector2.ZERO
+		corner_flag_vel_xz[i] = Vector2.ZERO
+		if corner_flag_holders[i]:
+			corner_flag_holders[i].rotation = Vector3.ZERO
+	spider_cam_pos = Vector3(0.0, 19.6, -2.5)
+	if spider_cam_pod:
+		spider_cam_pod.position = spider_cam_pos
+	_rebuild_spider_cam_cables(spider_cam_pos)
+
+func get_spider_cam_position() -> Vector3:
+	return spider_cam_pos
+
+func is_spider_cam_visible() -> bool:
+	return spider_cam_root != null and spider_cam_root.visible
+
+func get_corner_flag_tilt(idx: int) -> float:
+	if idx < 0 or idx >= corner_flag_tilt_xz.size():
+		return 0.0
+	return corner_flag_tilt_xz[idx].length()
 
 func _build_floodlight_towers(steel_mat: Material, concrete_dark_mat: Material) -> void:
 	var towers_root := Node3D.new()
@@ -1083,10 +1384,13 @@ func _build_floodlight_towers(steel_mat: Material, concrete_dark_mat: Material) 
 			var c1 := [Vector3(-hw1, y1, -hw1), Vector3(hw1, y1, -hw1), Vector3(hw1, y1, hw1), Vector3(-hw1, y1, hw1)]
 			for k in range(4):
 				var kn := (k + 1) % 4
-				_add_strut(tower, "Leg_%d_%d" % [b, k], c0[k], c1[k], 0.36, steel_mat)
-				_add_strut(tower, "Ring_%d_%d" % [b, k], c1[k], c1[kn], 0.24, steel_mat)
-				_add_strut(tower, "X1_%d_%d" % [b, k], c0[k], c1[kn], 0.22, steel_mat)
-				_add_strut(tower, "X2_%d_%d" % [b, k], c0[kn], c1[k], 0.22, steel_mat)
+				var m_leg := _add_strut(tower, "Leg_%d_%d" % [b, k], c0[k], c1[k], 0.36, steel_mat)
+				var m_ring := _add_strut(tower, "Ring_%d_%d" % [b, k], c1[k], c1[kn], 0.24, steel_mat)
+				var m_x1 := _add_strut(tower, "X1_%d_%d" % [b, k], c0[k], c1[kn], 0.22, steel_mat)
+				var m_x2 := _add_strut(tower, "X2_%d_%d" % [b, k], c0[kn], c1[k], 0.22, steel_mat)
+				for sm in [m_leg, m_ring, m_x1, m_x2]:
+					if sm:
+						truss_shadow_casters.append(sm)
 
 		# Cantilevered floodlight head aimed toward pitch center
 		var head_world := t_pos + Vector3(0.0, TOWER_HEIGHT, 0.0)

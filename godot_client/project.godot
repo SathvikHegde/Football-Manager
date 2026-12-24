@@ -20,6 +20,7 @@ window/stretch/aspect="expand"
 [rendering]
 
 renderer/rendering_method="forward_plus"
+textures/default_filters/anisotropic_filtering_level=4
 
 [shader_globals]
 
@@ -40,6 +41,10 @@ goal_flash_strength={
 "value": 0.0
 }
 match_progress={
+"type": "float",
+"value": 0.0
+}
+cloud_cover={
 "type": "float",
 "value": 0.0
 }

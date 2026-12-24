@@ -3,8 +3,11 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
 global uniform float surface_wetness;
 global uniform float match_progress;
+global uniform float cloud_cover;
 
 uniform int detail_level = 1; // 0=Medium basic, 1=High/Ultra full anisotropy & ripples
+uniform bool has_scuff_tex = false;
+uniform sampler2D scuff_map_tex : filter_linear, repeat_disable;
 uniform vec3 grass_dark : source_color = vec3(0.095, 0.31, 0.125);
 uniform vec3 grass_light : source_color = vec3(0.155, 0.415, 0.165);
 uniform vec3 apron_color : source_color = vec3(0.068, 0.23, 0.095);
@@ -29,6 +32,16 @@ float value_noise(vec2 p) {
 	float c = hash21(i + vec2(0.0, 1.0));
 	float d = hash21(i + vec2(1.0, 1.0));
 	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float cloud_shadow_factor(vec2 p, float t, float cover) {
+	if (cover <= 0.005) {
+		return 1.0;
+	}
+	vec2 cp = p * 0.018 + vec2(t * 0.016, t * 0.007);
+	float n = value_noise(cp) * 0.56 + value_noise(cp * 2.13 + 7.4) * 0.29 + value_noise(cp * 4.21 - 3.2) * 0.15;
+	float cloud = smoothstep(0.46, 0.78, n);
+	return 1.0 - cloud * clamp(cover, 0.0, 0.65);
 }
 
 float sd_segment(vec2 p, vec2 a, vec2 b) {
@@ -127,6 +140,22 @@ void fragment() {
 	float wear_mask = clamp((gm_wear + pen_wear + center_wear + touch_wear) * (0.65 + 0.7 * wear_noise), 0.0, 0.34);
 	turf = mix(turf, soil_color, wear_mask);
 
+	// Dynamic persistent turf-scuff canvas (slide tackles, sprint skids, GK dives, ball dents)
+	vec3 scuff = vec3(0.0);
+	if (has_scuff_tex && inside_field) {
+		vec2 suv = vec2((x + 52.5) / 105.0, (z + 34.0) / 68.0);
+		scuff = texture(scuff_map_tex, suv).rgb;
+		float sg = value_noise(p * 11.5 + 2.3) * 0.6 + value_noise(p * 27.0 - 4.7) * 0.4;
+		float edge_mod = mix(0.66, 1.34, sg);
+		float soil_scuff = clamp(scuff.r * edge_mod * 0.92, 0.0, 0.88);
+		float flat_scuff = clamp(scuff.g * edge_mod, 0.0, 1.0);
+		vec3 gouge_col = mix(soil_color * 0.78, vec3(0.11, 0.08, 0.05), wetness * 0.65);
+		gouge_col *= mix(0.82, 1.15, sg);
+		turf *= (1.0 - flat_scuff * 0.10);
+		turf = mix(turf, gouge_col, soil_scuff);
+		world_n_offset *= (1.0 - flat_scuff * 0.78);
+	}
+
 	// Exact FIFA / fm_core pitch markings (width 0.12m -> half-width 0.06m)
 	float dist = 1000.0;
 
@@ -215,10 +244,24 @@ void fragment() {
 	float dry_rough = mix(0.84, 0.93, wear_mask * 2.2);
 	float wet_rough = mix(dry_rough, 0.40, wetness);
 	float turf_rough = mix(wet_rough, 0.10, puddle_mask);
+	if (scuff.r > 0.02 || scuff.b > 0.02) {
+		float scuff_rough = mix(0.94, 0.22, wetness);
+		turf_rough = mix(turf_rough, scuff_rough, clamp(scuff.r * 0.82, 0.0, 0.85));
+		turf_rough = mix(turf_rough, 0.16, clamp(scuff.b * wetness * 0.65, 0.0, 0.65));
+	}
 	float line_rough = mix(0.72, 0.34, wetness);
 
-	ALBEDO = mix(final_turf, final_line, white_mask);
+	// Chalk smear carried from lines by slide tackles / boot studs
+	float chalk_smear = clamp(scuff.b * 0.38 * (1.0 - white_mask), 0.0, 0.38);
+	final_turf = mix(final_turf, line_color * mix(0.88, 0.78, wetness), chalk_smear * (1.0 - wetness * 0.5));
+
+	// Drifting cumulus cloud shadows (0.0 at night / floodlit)
+	float cloud_f = cloud_shadow_factor(p, TIME, cloud_cover);
+	vec3 out_albedo = mix(final_turf, final_line, white_mask) * cloud_f;
+
+	ALBEDO = out_albedo;
 	ROUGHNESS = mix(turf_rough, line_rough, white_mask);
 	float turf_spec = mix(mix(0.15, 0.36, wetness), 0.62, puddle_mask);
+	turf_spec = mix(turf_spec, 0.54, clamp(scuff.b * wetness * 0.55, 0.0, 0.55));
 	SPECULAR = mix(turf_spec, mix(0.22, 0.40, wetness), white_mask);
 }

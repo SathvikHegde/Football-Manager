@@ -12,6 +12,7 @@ const Pitch2DScript = preload("res://scripts/pitch_renderer.gd")
 const Pitch3DScript = preload("res://scripts/pitch_renderer_3d.gd")
 const MatchHUDScript = preload("res://scripts/match_hud.gd")
 const ReplayDirectorScript = preload("res://scripts/replay_director_3d.gd")
+const IntroFlyoverScript = preload("res://scripts/intro_flyover_3d.gd")
 
 const SPEED_MULTIPLIERS: Array[float] = [1.0, 2.0, 4.0, 8.0, 16.0]
 
@@ -23,6 +24,7 @@ var pitch_3d: Pitch3DScript = null
 var camera_rig_3d: CamRigScript = null
 var match_hud: MatchHUDScript = null
 var replay_director: ReplayDirectorScript = null
+var intro_flyover: IntroFlyoverScript = null
 
 var current_seed: int = 12345
 var total_frames: int = 108000
@@ -66,8 +68,30 @@ func setup(
 	match_hud = p_hud
 	if pitch_3d:
 		camera_rig_3d = pitch_3d.get_node_or_null("CameraRig3D") as CamRigScript
+		intro_flyover = pitch_3d.get_node_or_null("IntroFlyover3D") as IntroFlyoverScript
 		if not pitch_3d.goal_replay_requested.is_connected(_on_goal_replay_requested):
 			pitch_3d.goal_replay_requested.connect(_on_goal_replay_requested)
+
+func setup_intro_flyover(skip_hint: Control = null) -> void:
+	if not intro_flyover:
+		return
+	intro_flyover.setup(camera_rig_3d, skip_hint)
+	if not intro_flyover.flyover_finished.is_connected(_on_flyover_finished):
+		intro_flyover.flyover_finished.connect(_on_flyover_finished)
+
+func _on_flyover_finished(_was_skipped: bool) -> void:
+	if not is_scrubbing:
+		is_playing = true
+		emit_signal("playback_state_changed", is_playing, playback_speed)
+
+func skip_flyover_if_active() -> bool:
+	if intro_flyover and intro_flyover.is_active():
+		intro_flyover.skip()
+		return true
+	return false
+
+func is_flyover_active() -> bool:
+	return intro_flyover != null and intro_flyover.is_active()
 
 func setup_replay_director(p_replay_dir: ReplayDirectorScript) -> void:
 	replay_director = p_replay_dir
@@ -78,7 +102,7 @@ func setup_replay_director(p_replay_dir: ReplayDirectorScript) -> void:
 	if not replay_director.replay_finished.is_connected(_on_replay_finished):
 		replay_director.replay_finished.connect(_on_replay_finished)
 
-func _on_goal_replay_requested(goal_frame: int, _scorer_slot: int, is_away_goal: bool, _home_scored: bool) -> void:
+func _on_goal_replay_requested(goal_frame: int, scorer_slot: int, is_away_goal: bool, home_scored: bool, is_own_goal: bool) -> void:
 	if not replay_director or is_scrubbing:
 		return
 	replay_director.notify_goal_scored(
@@ -90,7 +114,10 @@ func _on_goal_replay_requested(goal_frame: int, _scorer_slot: int, is_away_goal:
 		is_playing,
 		bridge,
 		CamRigScript.CameraMode.CLASSIC_2D,
-		CamRigScript.CameraMode.BEHIND_GOAL
+		CamRigScript.CameraMode.BEHIND_GOAL,
+		scorer_slot,
+		home_scored,
+		is_own_goal
 	)
 
 func _on_replay_frame_requested(frame_float: float, discontinuous: bool, r_speed: float) -> void:
@@ -121,6 +148,9 @@ func initialize_engine(initial_seed: int = 12345) -> bool:
 			add_child(bridge)
 		run_new_match(current_seed)
 		set_view_mode(CamRigScript.CameraMode.BROADCAST)
+		if intro_flyover and intro_flyover.start_if_allowed(false):
+			is_playing = false
+			emit_signal("playback_state_changed", is_playing, playback_speed)
 		return true
 
 	printerr("[GDExtension Warning] MatchEngineBridge not available in ClassDB.")
@@ -128,6 +158,9 @@ func initialize_engine(initial_seed: int = 12345) -> bool:
 	return false
 
 func _process(delta: float) -> void:
+	if intro_flyover and intro_flyover.is_active():
+		intro_flyover.step(delta)
+		return
 	if replay_director and replay_director.is_active():
 		replay_director.step(delta)
 		return
@@ -136,6 +169,8 @@ func _process(delta: float) -> void:
 			replay_director.step(delta)
 			if replay_director.is_active():
 				return
+	if replay_director and replay_director.is_lower_third_visible():
+		replay_director.step(delta)
 	if is_playing and not is_scrubbing and total_frames > 0:
 		current_frame_float += delta * 20.0 * playback_speed
 		if current_frame_float >= float(total_frames - 1):
@@ -188,16 +223,20 @@ func get_status_summary() -> Dictionary:
 	}
 
 func toggle_play_pause() -> void:
+	if skip_flyover_if_active():
+		return
 	abort_replay_if_active()
 	is_playing = not is_playing
 	emit_signal("playback_state_changed", is_playing, playback_speed)
 
 func set_playing(playing: bool) -> void:
+	skip_flyover_if_active()
 	abort_replay_if_active()
 	is_playing = playing
 	emit_signal("playback_state_changed", is_playing, playback_speed)
 
 func step_back() -> void:
+	skip_flyover_if_active()
 	abort_replay_if_active()
 	is_playing = false
 	current_frame_float = maxf(0.0, floor(current_frame_float) - 1.0)
@@ -205,6 +244,7 @@ func step_back() -> void:
 	_update_views_for_frame(current_frame_float, true)
 
 func step_forward() -> void:
+	skip_flyover_if_active()
 	abort_replay_if_active()
 	is_playing = false
 	current_frame_float = minf(float(max(0, total_frames - 1)), floor(current_frame_float) + 1.0)
@@ -212,6 +252,7 @@ func step_forward() -> void:
 	_update_views_for_frame(current_frame_float, false)
 
 func restart() -> void:
+	skip_flyover_if_active()
 	if replay_director:
 		replay_director.reset_match()
 	current_frame_float = 0.0
@@ -223,6 +264,7 @@ func restart() -> void:
 	_update_views_for_frame(0.0, true)
 
 func start_next_seed() -> void:
+	skip_flyover_if_active()
 	if replay_director:
 		replay_director.reset_match()
 	run_new_match(current_seed + 1)
@@ -230,6 +272,7 @@ func start_next_seed() -> void:
 	emit_signal("playback_state_changed", is_playing, playback_speed)
 
 func set_speed_index(idx: int) -> void:
+	skip_flyover_if_active()
 	abort_replay_if_active()
 	var clamped_idx := clampi(idx, 0, SPEED_MULTIPLIERS.size() - 1)
 	playback_speed = SPEED_MULTIPLIERS[clamped_idx]
@@ -237,10 +280,12 @@ func set_speed_index(idx: int) -> void:
 
 func set_scrubbing(scrubbing: bool) -> void:
 	if scrubbing:
+		skip_flyover_if_active()
 		abort_replay_if_active()
 	is_scrubbing = scrubbing
 
 func scrub_to_frame(value: float) -> void:
+	skip_flyover_if_active()
 	abort_replay_if_active()
 	current_frame_float = clampf(value, 0.0, float(max(0, total_frames - 1)))
 	_update_views_for_frame(current_frame_float, true)
@@ -248,6 +293,7 @@ func scrub_to_frame(value: float) -> void:
 func jump_to_tick(target_tick: int) -> void:
 	if total_frames <= 0:
 		return
+	skip_flyover_if_active()
 	abort_replay_if_active()
 	var clamped := clampi(target_tick, 0, total_frames - 1)
 	current_frame_float = float(clamped)
@@ -256,6 +302,7 @@ func jump_to_tick(target_tick: int) -> void:
 func apply_rollback(team_id: int, formation_id: int, def_line: float, pressing: float) -> Dictionary:
 	if not bridge or total_frames <= 0:
 		return {}
+	skip_flyover_if_active()
 	if replay_director:
 		replay_director.reset_match()
 	var target_tick := get_current_tick()
@@ -284,6 +331,7 @@ func apply_rollback(team_id: int, formation_id: int, def_line: float, pressing: 
 	}
 
 func set_view_mode(mode: int) -> void:
+	skip_flyover_if_active()
 	abort_replay_if_active()
 	current_view_mode = clampi(mode, CamRigScript.CameraMode.BROADCAST, CamRigScript.CameraMode.CLASSIC_2D)
 	var is_2d := (current_view_mode == CamRigScript.CameraMode.CLASSIC_2D)
@@ -336,6 +384,12 @@ func get_quality_preset() -> int:
 	if pitch_3d:
 		return pitch_3d.get_quality_preset()
 	return 2
+
+func toggle_intro_flyover() -> bool:
+	return pitch_3d.toggle_intro_flyover_enabled() if pitch_3d else true
+
+func is_intro_flyover_enabled() -> bool:
+	return pitch_3d.is_intro_flyover_enabled() if pitch_3d else true
 
 func _update_views_for_frame(frame_val: float, force_discontinuous: bool, speed_override: float = -1.0, is_replay_pass: bool = false) -> void:
 	if total_frames <= 0 or not bridge:
@@ -426,7 +480,8 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool, speed_
 			ball_teleported,
 			play_state_id,
 			ball_speed,
-			vel_arr
+			vel_arr,
+			is_replay_pass
 		)
 		if pitch_3d.has_method("update_scoreboard"):
 			pitch_3d.update_scoreboard(

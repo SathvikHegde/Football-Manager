@@ -1,4 +1,4 @@
-[gd_scene load_steps=9 format=3 uid="uid://b8yfq3c4main"]
+[gd_scene load_steps=11 format=3 uid="uid://b8yfq3c4main"]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="PackedScene" uid="uid://c7w3pitchview" path="res://scenes/pitch_view.tscn" id="2_pitch"]
@@ -6,6 +6,7 @@
 [ext_resource type="Script" path="res://scripts/match_playback_controller.gd" id="4_playback"]
 [ext_resource type="PackedScene" path="res://scenes/pitch_3d.tscn" id="5_pitch3d"]
 [ext_resource type="Script" path="res://scripts/replay_director_3d.gd" id="6_replay"]
+[ext_resource type="Script" path="res://scripts/broadcast_lens_fx_3d.gd" id="7_lens"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_scorebug"]
 bg_color = Color(0.05, 0.07, 0.11, 0.84)
@@ -39,6 +40,38 @@ content_margin_top = 5.0
 content_margin_right = 14.0
 content_margin_bottom = 5.0
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_lower_third"]
+bg_color = Color(0.035, 0.055, 0.105, 0.92)
+border_width_left = 1
+border_width_top = 2
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.96, 0.80, 0.22, 0.82)
+corner_radius_top_left = 4
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 4
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 14.0
+content_margin_bottom = 0.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_intro_pill"]
+bg_color = Color(0.04, 0.06, 0.11, 0.78)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.55, 0.70, 0.95, 0.55)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+content_margin_left = 14.0
+content_margin_top = 4.0
+content_margin_right = 14.0
+content_margin_bottom = 4.0
+
 [node name="Main" type="Node"]
 script = ExtResource("1_main")
 
@@ -57,7 +90,12 @@ visible = false
 
 [node name="Pitch3D" parent="ViewContainer3D" instance=ExtResource("5_pitch3d")]
 
+[node name="BroadcastLensLayer" type="CanvasLayer" parent="."]
+layer = 2
+script = ExtResource("7_lens")
+
 [node name="UI" type="CanvasLayer" parent="."]
+layer = 3
 
 [node name="TopBarBg" type="Panel" parent="UI"]
 anchors_preset = 10
@@ -91,7 +129,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(0.7, 0.7, 0.7, 1)
 theme_override_font_sizes/font_size = 12
-text = "Stage 4.6C: Ultra Graphics"
+text = "Stage 4.7C: Matchday Broadcast 3D"
 vertical_alignment = 1
 clip_text = true
 
@@ -173,6 +211,15 @@ focus_mode = 0
 tooltip_text = "Toggle Cinema Broadcast Mode (H)"
 theme_override_font_sizes/font_size = 12
 text = "H TV"
+
+[node name="IntroBtn" type="Button" parent="UI/TopBar/ViewButtons"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Toggle Pre-Match Stadium Flyover Intro"
+theme_override_font_sizes/font_size = 12
+toggle_mode = true
+button_pressed = true
+text = "Intro"
 
 [node name="TickLabel" type="Label" parent="UI/TopBar"]
 custom_minimum_size = Vector2(132, 0)
@@ -611,3 +658,79 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 color = Color(0.03, 0.06, 0.12, 0)
+
+[node name="GoalLowerThird" type="PanelContainer" parent="UI"]
+visible = false
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = -410.0
+offset_top = -142.0
+offset_right = -54.0
+offset_bottom = -70.0
+grow_vertical = 0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_lower_third")
+
+[node name="HBox" type="HBoxContainer" parent="UI/GoalLowerThird"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="TeamStripe" type="ColorRect" parent="UI/GoalLowerThird/HBox"]
+custom_minimum_size = Vector2(9, 0)
+layout_mode = 2
+color = Color(0.117647, 0.533333, 0.898039, 1)
+
+[node name="VBox" type="VBoxContainer" parent="UI/GoalLowerThird/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 1
+alignment = 1
+
+[node name="TopRow" type="HBoxContainer" parent="UI/GoalLowerThird/HBox/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="TitleLabel" type="Label" parent="UI/GoalLowerThird/HBox/VBox/TopRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.84, 0.22, 1)
+theme_override_font_sizes/font_size = 20
+text = "GOAL!"
+
+[node name="ScorerLabel" type="Label" parent="UI/GoalLowerThird/HBox/VBox/TopRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.98, 0.99, 1, 1)
+theme_override_font_sizes/font_size = 18
+text = "HOME #9"
+vertical_alignment = 1
+
+[node name="MetaLabel" type="Label" parent="UI/GoalLowerThird/HBox/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.76, 0.86, 0.98, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "42'  •  SHOT 96 km/h"
+
+[node name="IntroSkipHint" type="PanelContainer" parent="UI"]
+visible = false
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -132.0
+offset_top = -94.0
+offset_right = 132.0
+offset_bottom = -64.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_intro_pill")
+
+[node name="Label" type="Label" parent="UI/IntroSkipHint"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.92, 0.95, 1, 0.92)
+theme_override_font_sizes/font_size = 12
+text = "Stadium Intro • Press any key to skip"
+horizontal_alignment = 1
+vertical_alignment = 1

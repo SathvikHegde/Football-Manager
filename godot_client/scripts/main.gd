@@ -6,9 +6,11 @@ const Pitch3DScript = preload("res://scripts/pitch_renderer_3d.gd")
 const MatchHUDScript = preload("res://scripts/match_hud.gd")
 const CamRigScript = preload("res://scripts/camera_rig_3d.gd")
 const ReplayDirectorScript = preload("res://scripts/replay_director_3d.gd")
+const BroadcastLensScript = preload("res://scripts/broadcast_lens_fx_3d.gd")
 
 @onready var playback: PlaybackScript = $MatchPlaybackController
 @onready var replay_director: ReplayDirectorScript = $ReplayDirector3D
+@onready var broadcast_lens: BroadcastLensScript = $BroadcastLensLayer
 @onready var view_container_2d: Node2D = $ViewContainer2D
 @onready var pitch_view: Pitch2DScript = $ViewContainer2D/PitchView
 @onready var view_container_3d: Node3D = $ViewContainer3D
@@ -26,6 +28,12 @@ const ReplayDirectorScript = preload("res://scripts/replay_director_3d.gd")
 @onready var replay_badge_label: Label = $UI/ReplayBadge/HBox/Label
 @onready var replay_badge_dot: ColorRect = $UI/ReplayBadge/HBox/LiveDot
 @onready var replay_wipe: ColorRect = $UI/ReplayWipe
+@onready var goal_lower_third: Control = $UI/GoalLowerThird
+@onready var lt_team_stripe: ColorRect = $UI/GoalLowerThird/HBox/TeamStripe
+@onready var lt_title_label: Label = $UI/GoalLowerThird/HBox/VBox/TopRow/TitleLabel
+@onready var lt_scorer_label: Label = $UI/GoalLowerThird/HBox/VBox/TopRow/ScorerLabel
+@onready var lt_meta_label: Label = $UI/GoalLowerThird/HBox/VBox/MetaLabel
+@onready var intro_skip_hint: Control = $UI/IntroSkipHint
 
 @onready var play_pause_btn: Button = $UI/BottomBar/PlayPauseButton
 @onready var step_back_btn: Button = $UI/BottomBar/StepBackButton
@@ -49,6 +57,7 @@ const ReplayDirectorScript = preload("res://scripts/replay_director_3d.gd")
 @onready var quality_option: OptionButton = $UI/TopBar/ViewButtons/QualityOption
 @onready var replay_btn: Button = $UI/TopBar/ViewButtons/ReplayBtn
 @onready var cinema_btn: Button = $UI/TopBar/ViewButtons/CinemaBtn
+@onready var intro_btn: Button = $UI/TopBar/ViewButtons/IntroBtn
 @onready var orbit_hint_label: Label = $UI/OrbitHintLabel
 
 @onready var team_option: OptionButton = $UI/TacticalPanel/Margin/VBox/TeamRow/TeamOption
@@ -70,7 +79,7 @@ var saved_labels_before_cinema: bool = true
 
 func _ready() -> void:
 	print("==================================================")
-	print("Football Manager 3D & 2D Match Viewer (Stage 4.6C)")
+	print("Football Manager 3D & 2D Match Viewer (Stage 4.7C)")
 	print("==================================================")
 
 	view_buttons = [
@@ -86,8 +95,12 @@ func _ready() -> void:
 	_connect_ui_controls()
 
 	playback.setup(view_container_2d, pitch_view, view_container_3d, pitch_3d, match_hud)
+	playback.setup_intro_flyover(intro_skip_hint)
+	if broadcast_lens and pitch_3d and pitch_3d.has_method("set_broadcast_lens"):
+		pitch_3d.set_broadcast_lens(broadcast_lens)
 	if replay_director:
 		replay_director.setup(playback.camera_rig_3d, replay_wipe, replay_badge, replay_badge_label, replay_badge_dot)
+		replay_director.setup_lower_third(goal_lower_third, lt_team_stripe, lt_title_label, lt_scorer_label, lt_meta_label)
 		playback.setup_replay_director(replay_director)
 	_setup_graphics_controls()
 	var ok := playback.initialize_engine(12345)
@@ -96,6 +109,14 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	_update_ui_text()
+
+func _input(event: InputEvent) -> void:
+	if playback and playback.is_flyover_active():
+		var skip_key := (event is InputEventKey and event.is_pressed() and not event.is_echo())
+		var skip_click := (event is InputEventMouseButton and event.is_pressed())
+		if skip_key or skip_click:
+			playback.skip_flyover_if_active()
+			get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.is_pressed() and not event.is_echo():
@@ -201,6 +222,8 @@ func _connect_ui_controls() -> void:
 		replay_btn.pressed.connect(_on_replay_toggled)
 	if cinema_btn:
 		cinema_btn.pressed.connect(toggle_cinema_mode)
+	if intro_btn:
+		intro_btn.pressed.connect(_on_intro_flyover_toggled)
 
 func _on_match_loaded(_seed: int, total_ticks: int, meta: Dictionary) -> void:
 	if scrub_slider:
@@ -274,6 +297,8 @@ func set_cinema_mode(active: bool) -> void:
 		orbit_hint_label.visible = show_chrome and (playback.current_view_mode == CamRigScript.CameraMode.FREE_ORBIT)
 	if cinema_scorebug:
 		cinema_scorebug.visible = active
+	if broadcast_lens:
+		broadcast_lens.set_cinema_factor(1.0 if active else 0.0)
 	if replay_badge:
 		replay_badge.position = Vector2(22.0, 68.0 if active else 94.0)
 
@@ -300,6 +325,8 @@ func _on_view_mode_changed(mode: int) -> void:
 			btn.set_pressed_no_signal(i == mode)
 	if orbit_hint_label:
 		orbit_hint_label.visible = (not cinema_mode_active) and (mode == CamRigScript.CameraMode.FREE_ORBIT)
+	if broadcast_lens:
+		broadcast_lens.set_classic_2d(mode == CamRigScript.CameraMode.CLASSIC_2D)
 	_update_status_banner()
 
 func _on_labels_toggled() -> void:
@@ -323,8 +350,28 @@ func _setup_graphics_controls() -> void:
 		quality_option.add_item("Med", 0)
 		quality_option.add_item("High", 1)
 		quality_option.add_item("Ultra", 2)
-		quality_option.selected = clampi(playback.get_quality_preset(), 0, 2)
+		quality_option.add_item("Max", 3)
+		quality_option.selected = clampi(playback.get_quality_preset(), 0, 3)
 		quality_option.item_selected.connect(func(idx: int): playback.set_quality_preset(idx, true))
+	if pitch_3d and pitch_3d.has_signal("quality_preset_changed") and not pitch_3d.quality_preset_changed.is_connected(_on_quality_preset_changed):
+		pitch_3d.quality_preset_changed.connect(_on_quality_preset_changed)
+	if pitch_3d and pitch_3d.weather_controller and not pitch_3d.weather_controller.weather_changed.is_connected(_on_weather_state_changed):
+		pitch_3d.weather_controller.weather_changed.connect(_on_weather_state_changed)
+	if lighting_btn:
+		lighting_btn.text = playback.get_weather_short_label()
+	if intro_btn:
+		intro_btn.set_pressed_no_signal(playback.is_intro_flyover_enabled())
+
+func _on_intro_flyover_toggled() -> void:
+	var on := playback.toggle_intro_flyover()
+	if intro_btn:
+		intro_btn.set_pressed_no_signal(on)
+
+func _on_quality_preset_changed(preset: int) -> void:
+	if quality_option:
+		quality_option.selected = clampi(preset, 0, 3)
+
+func _on_weather_state_changed(_preset: int, _preset_name: String, _wetness: float) -> void:
 	if lighting_btn:
 		lighting_btn.text = playback.get_weather_short_label()
 

@@ -1,4 +1,4 @@
-[gd_scene load_steps=35 format=3]
+[gd_scene load_steps=37 format=3]
 
 [ext_resource type="Script" path="res://scripts/pitch_renderer_3d.gd" id="1_pitch3d"]
 [ext_resource type="Shader" path="res://shaders/pitch_surface.gdshader" id="2_pitch_shader"]
@@ -9,6 +9,10 @@
 [ext_resource type="Shader" path="res://shaders/ball_pbr.gdshader" id="7_ball_shader"]
 [ext_resource type="Script" path="res://scripts/weather_lighting_controller.gd" id="8_weather"]
 [ext_resource type="Script" path="res://scripts/match_fx_manager_3d.gd" id="9_fx"]
+[ext_resource type="Script" path="res://scripts/grass_shells_3d.gd" id="10_grass"]
+[ext_resource type="Script" path="res://scripts/pitch_scuff_manager_3d.gd" id="11_scuff"]
+[ext_resource type="Script" path="res://scripts/officials_3d.gd" id="12_officials"]
+[ext_resource type="Script" path="res://scripts/intro_flyover_3d.gd" id="13_flyover"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1"]
 sky_top_color = Color(0.22, 0.48, 0.78, 1)
@@ -127,6 +131,7 @@ void fragment() {
 "
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_ball_shadow"]
+render_priority = 1
 shader = SubResource("Shader_ball_shadow")
 shader_parameter/shadow_alpha = 0.65
 
@@ -152,6 +157,7 @@ void fragment() {
 "
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_carrier_ring"]
+render_priority = 2
 shader = SubResource("Shader_carrier_ring")
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_carrier_ring"]
@@ -334,7 +340,7 @@ mesh = SubResource("PlaneMesh_ball_shadow")
 [node name="PlayersContainer" type="Node3D" parent="."]
 
 [node name="BallCarrierRing" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.02, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.048, 0)
 visible = false
 cast_shadow = 0
 mesh = SubResource("PlaneMesh_carrier_ring")
@@ -369,3 +375,15 @@ script = ExtResource("8_weather")
 
 [node name="MatchFXManager3D" type="Node3D" parent="."]
 script = ExtResource("9_fx")
+
+[node name="GrassShells3D" type="Node3D" parent="."]
+script = ExtResource("10_grass")
+
+[node name="PitchScuffManager3D" type="Node" parent="."]
+script = ExtResource("11_scuff")
+
+[node name="Officials3D" type="Node3D" parent="."]
+script = ExtResource("12_officials")
+
+[node name="IntroFlyover3D" type="Node" parent="."]
+script = ExtResource("13_flyover")
