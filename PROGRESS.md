@@ -1,7 +1,7 @@
 # Football Manager - Build & Stage Progress
 
-- **Current Status:** Stage 4.7C COMPLETE. (Visual Officials & Linesmen with Raised Flags, Warm-Up Subs, Skippable 3.5s Stadium Flyover Intro, 2-Angle Slow-Mo Goal Replay + Broadcast `GOAL!` Lower-Third Card; Procedural Audio removed per user request; Stage 4.7A/4.7B features & Phase R4 `0.5.0` backend unchanged)
-- **Godot Setup:** Godot 4.7.2 (`C:\Programs\Godot\Godot_v4.7.2-stable_win64_console.exe`).
+- **Current Status:** Stage 4.7C COMPLETE on **Godot `4.8-stable`**. (Visual Officials & Linesmen with Raised Flags, Warm-Up Subs, Skippable 3.5s Stadium Flyover Intro, 2-Angle Slow-Mo Goal Replay + Broadcast `GOAL!` Lower-Third Card; Procedural Audio removed per user request; Stage 4.7A/4.7B features & Phase R4 `0.5.0` backend unchanged)
+- **Godot Setup:** Godot 4.8-stable (`C:\Programs\Godot\Godot_v4.8-stable_win64_console.exe`).
 - **godot-cpp:** `gdextension/godot-cpp` with `GODOTCPP_USE_STATIC_CPP=OFF` (`/MD`/`/MDd`).
 
 ### Working Commands
@@ -20,9 +20,15 @@ cmd.exe /c "call `"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxi
 .\build\release\cli_harness\fm_sim_cli.exe 3735928559
 
 # Run Godot client verification (headless) / Launch 3D & 2D Match Viewer (interactive)
-& "C:\Programs\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path godot_client --quit-after 30
-& "C:\Programs\Godot\Godot_v4.7.2-stable_win64_console.exe" --path godot_client
+& "C:\Programs\Godot\Godot_v4.8-stable_win64_console.exe" --headless --path godot_client --quit-after 30
+& "C:\Programs\Godot\Godot_v4.8-stable_win64_console.exe" --path godot_client
 ```
+
+### Godot `4.8-stable` Upgrade Summary
+- **Local Toolchain:** Replaced `Godot_v4.7.2-stable_win64*.exe` in `C:\Programs\Godot\` with official **`Godot_v4.8-stable_win64*.exe`** (`4.8.stable.official.6b1d9928d`, `70,001,334`-byte zip verified & removed).
+- **Project & Docs:** Added `"4.8"` to `config/features` in `godot_client/project.godot`; updated `README.md` (`Godot 4.8+` + benchmark table) and `PROGRESS.md`. Kept `godot_client/fm.gdextension` (`compatibility_minimum = "4.2"`) and pinned `gdextension/godot-cpp` untouched — existing `fm_gdextension.dll` loads forward-compatibly in `4.8-stable` (`108,000` ticks simulated in `169.7 ms`).
+- **4.8 Compatibility & RID Leak Fix:** Audited all GDScript/shader files for 4.8 breaking changes (`"""` standalone comments, `LookAtModifier3D`, inner-class inheritance) — zero issues found (`0` warnings/errors). Godot `4.8-stable` also eliminated the pre-existing `7` `ReflectionAtlas` `Texture` RID leaks reported on Forward+ shutdown in `4.7.2` (**`0` leaked RIDs**!).
+- **Uncapped Forward+ Benchmark (`1280×720`, `VSYNC_DISABLED`, Godot `4.8-stable`, Intel Arc 130V):** `Medium Day 5.34 ms (187.3 FPS)`, `High Day 9.78 ms (102.2 FPS)`, `High Night 10.45 ms (95.6 FPS)`, `Ultra Day 15.46 ms (64.7 FPS)` (first-pass shader warmup), `Ultra Night 14.09 ms (71.0 FPS)`, `Ultra Night Rain 15.23 ms (65.7 FPS)`, `Extreme Day 19.90 ms (50.3 FPS)`, `Extreme Night 21.52 ms (46.5 FPS)`, `Extreme Night Rain 22.93 ms (43.6 FPS)`. Visually verified `3` sanity captures (`Golden Hour` flyover, `Night Rain` Behind Goal, linesman raised flag).
 
 ### Stage 4.7C Summary (Visual Officials, Warm-Up Subs, Flyover Intro & Multi-Angle Replay)
 - **Visual-Only Match Officials & Warm-Up Substitutes (`godot_client/scripts/officials_3d.gd`, `godot_client/scripts/player_visual_3d.gd`, `godot_client/shaders/player_kit.gdshader`):** Reused the shared Mixamo rig and `BlendSpace2D` animation library (`29` clips total including procedural skeleton-space `FlagRaise`, `kit_pattern == 6` plain official/bib template suppressing team crest/sponsor and back numbers) to mount a Center Referee (classic diagonal offset, `>= 3.2 m` player / `4.8 m` ball repulsion, goal corridor avoidance), `2` Assistant Referees on opposite halves (`z = ±35.05 m`, tracking the second-last defender with checkered flags attached to `mixamorig5_RightHand` that raise crisply overhead on `ThrowIn`/`Corner`/`Goal`/`OwnGoal`), and `6` bibbed warm-up substitutes (`3` Home neon orange, `3` Away neon cyan) active minutes `30'–90'` (hidden at HT/FT) on dedicated non-overlapping North-apron shuttle lanes (`x ∈ [-31.6, -20.4]` & `[20.4, 31.6]`, `z = -36.5 m`, `min >= 1.0 m` spacing). Quality scaled: `Medium` = Referee only, `High`/`Ultra`/`Extreme` = Referee + 2 Linesmen + 6 Warm-Up Subs.

@@ -1,6 +1,6 @@
 # Football Manager
 
-A deterministic **C++20** 20 Hz football match simulation engine paired with a dual **2D & 3D Godot 4.7** match viewer via GDExtension, checkpointed mid-match tactical rollback, and a multi-threaded headless calibration harness.
+A deterministic **C++20** 20 Hz football match simulation engine paired with a dual **2D & 3D Godot 4.8** match viewer via GDExtension, checkpointed mid-match tactical rollback, and a multi-threaded headless calibration harness.
 
 > **Current Status:** **Stage 4.7C / Engine `0.5.0`** (All planned Stages 0–4, 4.5A–4.5C, 4.6A–4.6C, 4.7A–4.7C visual broadcast pipeline, and Audit Remediation Phases R1–R4 complete)
 
@@ -33,21 +33,21 @@ A deterministic **C++20** 20 Hz football match simulation engine paired with a d
 - **Cross-OS Deterministic C++20 20 Hz Match Engine (`fm_core` `0.5.0`):** Fixed `0.05 s` tick physics (swept collisions, 3D parabolic ball trajectory, drag, Magnus spin, turf bounce/friction, woodwork rebounds), pure IEEE-754 transcendental math (`det_math.hpp`), 4-layer tactical AI (`TeamPhase`, dynamic anchors, utility scoring, goalkeeper angle-bisector positioning & save evaluation), and strict PRNG routing via `MatchState::rng`.
 - **90-Checkpoint Mid-Match Tactical Rollback (`CheckpointManager`):** Captures full `MatchState` snapshots every `1,200` ticks (1 match minute) and supports instant mid-match formation, defensive line, and pressing changes with deterministic re-simulation.
 - **Multi-Threaded Calibration CLI (`fm_sim_cli`):** Runs 200-match 8-thread calibration batches in ~6 seconds, outputs per-match telemetry CSVs, and validates aggregate targets (`--validate`).
-- **Godot 4.7 Forward+ Showcase 3D & 2D Viewer (`godot_client/`):**
+- **Godot 4.8 Forward+ Showcase 3D & 2D Viewer (`godot_client/`):**
   - **AgX Lighting & 5 Weather Presets:** `Crisp Daylight`, `Golden Hour` (diagonal roof-truss & lattice shadows), `Overcast` (drifting fBM cloud shadows), `Floodlit Night`, and `Night Rain` (wet-only SSR, puddles, rain streaks, volumetric fog & Fresnel floodlight cones).
   - **Crisp Optics & Turf Fidelity:** `Medium` / `High` / `Ultra` / `Extreme ("Max")` presets (`MSAA` `0`/`2×`/`4×`, `16×` AF, `1.25×` supersampling on `Max`), stacked **3D grass blade shells** (`0`/`4`/`6`/`9` layers with wind & entity flattening), `1024×512` dynamic persistent **turf-scuff canvas** (slide tackles, cuts, GK dives, ball dents), anamorphic floodlight flares, edge CA, vignette, and sliding **rain-on-lens droplets**.
   - **Two-Tier Procedural Stadium Bowl 2.0:** Curved-corner stands with `512×512` procedural PBR maps, illuminated glass executive skyboxes, cantilevered roof trusses, `2` live corner LED **Jumbotrons**, reactive perimeter LED boards/ribbon, dugouts, tunnel, overhead **Spider-Cam**, bending corner flags, `6,267` arm-raising spectators, empty-seat shells, waving ultras flags, and night camera flashes.
   - **Procedural Kits, Animation & Broadcast FX:** Rest-pose `CUSTOM0`-locked procedural kit patterns (Home stripes, Away diagonal sash, GK chevrons), crest/sponsor/collar/cuffs, captain's armband, `6`-color boots, height/build diversity, `Spine2` back-of-shirt numbers, cloth flutter, `29` clips in `BlendSpace2D`, dynamic team-colored **goal pyro `OmniLight3D` flashes**, wet-turf ball **rooster-tails**, and night **cold breath plumes**.
   - **Live Matchday Direction & Officials:** Visual-only Center Referee, `2` Assistant Referees with raised checkered flags, `6` bibbed warm-up substitutes (`30'–90'`), skippable `3.5 s` pre-match **stadium flyover intro**, **2-angle slow-mo goal replay** (`Tight Follow` + `Behind Goal` net cam) with bokeh DOF and animated **`GOAL!` lower-third card**, **Cinema Broadcast Mode (`H`)**, and full **`F5` `2D Classic`** parity.
 
-### Uncapped Forward+ Performance (`1280×720`, `VSYNC_DISABLED`, Intel Arc 130V)
+### Uncapped Forward+ Performance (`1280×720`, `VSYNC_DISABLED`, Godot `4.8-stable`, Intel Arc 130V)
 
 | Preset | Day | Night | Night Rain | Key Features |
 | :--- | :---: | :---: | :---: | :--- |
-| **`Medium`** | `4.77 ms` (`209.7 FPS`) | — | — | No grass shells, no lens FX, no MSAA, referee only |
-| **`High`** | `9.05 ms` (`110.5 FPS`) | `9.84 ms` (`101.6 FPS`) | — | `2× MSAA`, `4` grass shells, scuffs, cloud shadows, basic lens, full officials |
-| **`Ultra`** | `12.19 ms` (`82.0 FPS`) | `13.80 ms` (`72.5 FPS`) | `14.69 ms` (`68.1 FPS`) | `4× MSAA`, `6` grass shells, SSIL, wet-SSR, vol fog, full lens & droplets |
-| **`Extreme ("Max")`** | `19.37 ms` (`51.6 FPS`) | `21.08 ms` (`47.4 FPS`) | `21.74 ms` (`46.0 FPS`) | `4× MSAA` + `1.25×` supersampling, `9` grass shells, truss shadows |
+| **`Medium`** | `5.34 ms` (`187.3 FPS`) | — | — | No grass shells, no lens FX, no MSAA, referee only |
+| **`High`** | `9.78 ms` (`102.2 FPS`) | `10.45 ms` (`95.6 FPS`) | — | `2× MSAA`, `4` grass shells, scuffs, cloud shadows, basic lens, full officials |
+| **`Ultra`** | `15.46 ms` (`64.7 FPS`) | `14.09 ms` (`71.0 FPS`) | `15.23 ms` (`65.7 FPS`) | `4× MSAA`, `6` grass shells, SSIL, wet-SSR, vol fog, full lens & droplets |
+| **`Extreme ("Max")`** | `19.90 ms` (`50.3 FPS`) | `21.52 ms` (`46.5 FPS`) | `22.93 ms` (`43.6 FPS`) | `4× MSAA` + `1.25×` supersampling, `9` grass shells, truss shadows |
 
 ---
 
@@ -72,7 +72,7 @@ A deterministic **C++20** 20 Hz football match simulation engine paired with a d
 - **Ninja:** Build generator (recommended)
 - **Python 3:** Version 3.8+ in system `PATH` (required only when building `fm_gdextension` via `godot-cpp`; not needed when `-DFM_BUILD_GDEXTENSION=OFF`)
 - **Git:** Required for submodule management (`gdextension/godot-cpp`)
-- **Godot Engine:** Version 4.7+ (to run the 2D/3D Pitch Viewer frontend client)
+- **Godot Engine:** Version 4.8+ (to run the 2D/3D Pitch Viewer frontend client)
 
 ---
 
