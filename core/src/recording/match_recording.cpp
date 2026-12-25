@@ -38,7 +38,8 @@ void MatchRecording::add_frame(const FrameSnapshot& snapshot, const MatchState& 
         to_pct_byte(state.home_tactics.passing_directness),
         to_pct_byte(state.home_tactics.tempo),
         to_pct_byte(state.away_tactics.passing_directness),
-        to_pct_byte(state.away_tactics.tempo)
+        to_pct_byte(state.away_tactics.tempo),
+        state.current_stoppage_added_min()
     });
 }
 

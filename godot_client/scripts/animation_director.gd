@@ -43,6 +43,8 @@ const EVT_YELLOW_CARD: int = 24
 const EVT_RED_CARD: int = 25
 const EVT_PENALTY_AWARDED: int = 26
 const EVT_FREE_KICK: int = 27
+const EVT_AERIAL_DUEL: int = 28
+const EVT_SUBSTITUTION: int = 29
 
 const PASS_LEAD_TICKS: int = 4
 const SHOT_LEAD_TICKS: int = 5
@@ -87,6 +89,12 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 	triggers.clear()
 	atmosphere_triggers.clear()
 	var event_count: int = packed.size() / FLOATS_PER_EVENT
+	var half_time_tick: int = -1
+	for j in range(event_count):
+		var jb := j * FLOATS_PER_EVENT
+		if int(round(packed[jb + 1])) == EVT_HALF_TIME:
+			half_time_tick = int(round(packed[jb + 0]))
+			break
 	for i in range(event_count):
 		var base := i * FLOATS_PER_EVENT
 		var evt_tick := int(round(packed[base + 0]))
@@ -98,7 +106,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 		var evt_frame := _event_tick_to_frame_index(evt_tick)
 
 		if evt_type == EVT_GOAL or evt_type == EVT_OWN_GOAL:
-			var is_first_half := (evt_tick <= 54000)
+			var is_first_half := (evt_tick <= half_time_tick) if half_time_tick > 0 else true
 			var is_away_goal := (loc_x > 0.0)
 			var home_scored := (is_away_goal == is_first_half)
 			var is_own_goal := (evt_type == EVT_OWN_GOAL) or (primary_slot < 0 or primary_slot >= 22 or ((primary_slot < 11) != home_scored))
@@ -255,6 +263,17 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"celebrate_cam": false,
 				})
 			continue
+		elif evt_type == EVT_SUBSTITUTION:
+			atmosphere_triggers.append({
+				"trigger_tick": evt_frame,
+				"event_tick": evt_tick,
+				"event_type": evt_type,
+				"slot": primary_slot,
+				"crowd_intensity": 0.28,
+				"crowd_duration": 1.2,
+				"celebrate_cam": false,
+			})
+			continue
 
 		if evt_type == EVT_SHOT_ON_TARGET:
 			atmosphere_triggers.append({
@@ -343,7 +362,8 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				})
 			EVT_SHOT:
 				var shot_h := _sample_peak_ball_height(bridge, evt_frame, 4)
-				var shot_action: StringName = &"Header" if shot_h >= HEADER_HEIGHT_M else &"Shoot"
+				var is_header_shot := (secondary_slot == -2) or (shot_h >= HEADER_HEIGHT_M)
+				var shot_action: StringName = &"Header" if is_header_shot else &"Shoot"
 				triggers.append({
 					"trigger_tick": maxi(0, evt_frame - SHOT_LEAD_TICKS),
 					"event_tick": evt_tick,
@@ -365,6 +385,26 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"fx_pos": Vector3(loc_x, 0.04, -loc_y),
 					"fx_strength": 1.0,
 				})
+			EVT_AERIAL_DUEL:
+				triggers.append({
+					"trigger_tick": maxi(0, evt_frame - RECEIVE_LEAD_TICKS),
+					"event_tick": evt_tick,
+					"event_type": evt_type,
+					"slot": primary_slot,
+					"secondary_slot": secondary_slot,
+					"action": &"Header",
+					"essential": false,
+				})
+				if secondary_slot >= 0 and secondary_slot < 22 and secondary_slot != primary_slot:
+					triggers.append({
+						"trigger_tick": maxi(0, evt_frame - RECEIVE_LEAD_TICKS),
+						"event_tick": evt_tick,
+						"event_type": evt_type,
+						"slot": secondary_slot,
+						"secondary_slot": primary_slot,
+						"action": &"Header",
+						"essential": false,
+					})
 			EVT_TACKLE_WON:
 				triggers.append({
 					"trigger_tick": maxi(0, evt_frame - TACKLE_LEAD_TICKS),

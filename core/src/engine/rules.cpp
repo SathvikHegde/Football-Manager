@@ -178,6 +178,7 @@ void MatchRules::call_offside(MatchState& state, uint8_t offender_slot, std::vec
     off_evt.secondary_slot = state.offside_snapshot.passer_slot;
     off_evt.location = spot;
     events.push_back(off_evt);
+    add_stoppage_ticks(state, 40u);
 
     state.play_state = PlayState::OffsideRestart;
     state.restart_team = static_cast<int8_t>(defending_team);
@@ -195,12 +196,14 @@ void MatchRules::call_offside(MatchState& state, uint8_t offender_slot, std::vec
     state.ball.position = Vec3{spot.x, spot.y, 0.0f};
     state.ball.prev_position = state.ball.position;
     state.shot_active = false;
+    state.shot_is_header = false;
     state.open_play_pass_active = false;
     state.pass_target_slot = -1;
     state.last_passer_slot = -1;
     state.last_pass_received_tick = 0;
     state.stuck_ball_ticks = 0;
     clear_offside_snapshot(state);
+    evaluate_substitutions(state, false, events);
 }
 
 Vec2 MatchRules::sent_off_park_position(uint8_t slot_index) {
@@ -277,6 +280,7 @@ void MatchRules::award_foul(MatchState& state,
     foul_evt.location = foul_spot;
     foul_evt.xg_value = in_def_box ? 1.0f : 0.0f;
     events.push_back(foul_evt);
+    add_stoppage_ticks(state, 60u);
 
     // Evaluate DOGSO (last-man denial of clear goal-scoring opportunity inside central ~22m channel)
     const float def_att_dir = Pitch::attack_direction(fouler.team_id, state.half);
@@ -313,6 +317,7 @@ void MatchRules::award_foul(MatchState& state,
         red_evt.location = foul_spot;
         red_evt.xg_value = 1.0f; // 1.0 = straight red
         events.push_back(red_evt);
+        add_stoppage_ticks(state, 500u);
         dismiss_player(state, fouler_slot);
     } else {
         float yellow_prob = 0.042f
@@ -337,6 +342,7 @@ void MatchRules::award_foul(MatchState& state,
             yc_evt.location = foul_spot;
             yc_evt.xg_value = static_cast<float>(fouler.yellow_cards);
             events.push_back(yc_evt);
+            add_stoppage_ticks(state, 180u);
 
             if (fouler.yellow_cards >= 2) {
                 MatchEvent red_evt{};
@@ -347,6 +353,7 @@ void MatchRules::award_foul(MatchState& state,
                 red_evt.location = foul_spot;
                 red_evt.xg_value = 0.0f; // 0.0 = second yellow dismissal
                 events.push_back(red_evt);
+                add_stoppage_ticks(state, 500u);
                 dismiss_player(state, fouler_slot);
             }
         }
@@ -359,6 +366,7 @@ void MatchRules::award_foul(MatchState& state,
     state.ball.velocity = Vec3{0.0f, 0.0f, 0.0f};
     state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
     state.shot_active = false;
+    state.shot_is_header = false;
     state.open_play_pass_active = false;
     state.penalty_in_flight = false;
     state.penalty_gk_guess = 0;
@@ -438,6 +446,7 @@ void MatchRules::award_foul(MatchState& state,
         pen_evt.location = spot;
         pen_evt.xg_value = 0.76f;
         events.push_back(pen_evt);
+        add_stoppage_ticks(state, 500u);
     } else {
         state.play_state = PlayState::FreeKick;
         state.restart_spot = foul_spot;
@@ -455,6 +464,243 @@ void MatchRules::award_foul(MatchState& state,
         fk_evt.secondary_slot = static_cast<int8_t>(fouled_slot);
         fk_evt.location = foul_spot;
         events.push_back(fk_evt);
+        evaluate_substitutions(state, false, events);
+    }
+}
+
+void MatchRules::add_stoppage_ticks(MatchState& state, uint32_t ticks) noexcept {
+    if (ticks == 0u) return;
+    if (state.half == 1) {
+        state.stoppage_accum_half1 = std::min(Pitch::MAX_STOPPAGE_TICKS_HALF1, state.stoppage_accum_half1 + ticks);
+    } else {
+        state.stoppage_accum_half2 = std::min(Pitch::MAX_STOPPAGE_TICKS_HALF2, state.stoppage_accum_half2 + ticks);
+    }
+}
+
+bool MatchRules::perform_substitution(MatchState& state,
+                                      uint8_t team_id,
+                                      uint8_t outgoing_slot,
+                                      uint8_t bench_index,
+                                      bool is_halftime,
+                                      std::vector<MatchEvent>& events) {
+    if (team_id > 1 || outgoing_slot >= state.players.size() || bench_index >= 7) {
+        return false;
+    }
+    auto& team_subs = state.subs[team_id];
+    auto& out = state.players[outgoing_slot];
+    auto& bench_p = team_subs.bench[bench_index];
+
+    if (out.team_id != team_id || out.sent_off || bench_p.used || bench_p.player_id == 0u) {
+        return false;
+    }
+    if (out.player_id >= 200u && out.player_id < 214u) {
+        return false;
+    }
+    if (team_subs.subs_used >= 5u) {
+        return false;
+    }
+    if (!is_halftime && !team_subs.in_stoppage_window && team_subs.windows_used >= 3u) {
+        return false;
+    }
+
+    const bool is_active_gk = (outgoing_slot == state.gk_slot(team_id));
+    if (is_active_gk && bench_p.role != RoleId::Goalkeeper) {
+        return false;
+    }
+
+    // Preserve slot_index 0..21 so FrameSnapshot remains exactly 93 floats
+    out.player_id = bench_p.player_id;
+    out.attrs = bench_p.attrs;
+    out.stamina_pct = 1.0f;
+    out.yellow_cards = 0;
+    out.ball_control_ticks = 0;
+    out.carry_commit_ticks = 0;
+    out.shield_hold_ticks = 0;
+    out.action_cooldown_ticks = 0;
+    out.tackle_cooldown_ticks = 0;
+    bench_p.used = true;
+
+    team_subs.subs_used = static_cast<uint8_t>(team_subs.subs_used + 1u);
+    if (!is_halftime) {
+        if (!team_subs.in_stoppage_window) {
+            team_subs.windows_used = static_cast<uint8_t>(team_subs.windows_used + 1u);
+            team_subs.in_stoppage_window = true;
+        }
+        add_stoppage_ticks(state, 400u); // 20s stoppage per substitution
+    }
+
+    MatchEvent sub_evt{};
+    sub_evt.tick = state.tick;
+    sub_evt.type = EventType::Substitution;
+    sub_evt.primary_slot = static_cast<int8_t>(outgoing_slot);
+    sub_evt.secondary_slot = static_cast<int8_t>(bench_index);
+    sub_evt.location = out.position;
+    sub_evt.xg_value = is_active_gk ? 1.0f : 0.0f;
+    events.push_back(sub_evt);
+    return true;
+}
+
+void MatchRules::evaluate_substitutions(MatchState& state,
+                                        bool is_halftime,
+                                        std::vector<MatchEvent>& events) {
+    const float match_min = (state.half == 1)
+        ? (static_cast<float>(state.tick) / 1200.0f)
+        : (45.0f + static_cast<float>(state.tick > state.half1_end_tick ? (state.tick - state.half1_end_tick) : 0u) / 1200.0f);
+
+    auto find_bench_for_role = [&](uint8_t team_id, RoleId wanted, bool strict) -> int {
+        const auto& bench = state.subs[team_id].bench;
+        for (int b = 0; b < 7; ++b) {
+            if (!bench[static_cast<std::size_t>(b)].used &&
+                bench[static_cast<std::size_t>(b)].player_id != 0u &&
+                bench[static_cast<std::size_t>(b)].role == wanted) {
+                return b;
+            }
+        }
+        if (strict || wanted == RoleId::Goalkeeper) {
+            return -1;
+        }
+        for (int b = 1; b < 7; ++b) {
+            const auto& bp = bench[static_cast<std::size_t>(b)];
+            if (!bp.used && bp.player_id != 0u && bp.role != RoleId::Goalkeeper) {
+                return b;
+            }
+        }
+        return -1;
+    };
+
+    for (uint8_t team_id = 0; team_id < 2; ++team_id) {
+        auto& team_subs = state.subs[team_id];
+        if (team_subs.bench[0].player_id == 0u) continue;
+        if (team_subs.subs_used >= 5u) continue;
+        if (!is_halftime && !team_subs.in_stoppage_window && team_subs.windows_used >= 3u) continue;
+
+        const uint8_t start = (team_id == 0) ? 0u : 11u;
+        const uint8_t active_gk = state.gk_slot(team_id);
+        const uint8_t orig_gk = (team_id == 0) ? 0u : 11u;
+
+        // 1. Emergency GK swap when original GK was dismissed and an outfielder is covering goal
+        if (active_gk != orig_gk && !state.players[active_gk].sent_off &&
+            !team_subs.bench[0].used && team_subs.bench[0].role == RoleId::Goalkeeper &&
+            state.players[active_gk].player_id < 200u) {
+            perform_substitution(state, team_id, active_gk, 0, is_halftime, events);
+            if (team_subs.subs_used >= 5u) continue;
+        }
+
+        const int my_score = (team_id == 0) ? state.score_home : state.score_away;
+        const int opp_score = (team_id == 0) ? state.score_away : state.score_home;
+        const bool chasing = (my_score < opp_score);
+
+        // 2. Halftime caution/tactical change (does NOT consume a non-halftime window)
+        if (is_halftime) {
+            bool did_ht = false;
+            for (uint8_t i = start; i < static_cast<uint8_t>(start + 11u) && !did_ht; ++i) {
+                const auto& p = state.players[i];
+                if (p.sent_off || i == active_gk || (p.player_id >= 200u && p.player_id < 214u)) continue;
+                if (p.yellow_cards >= 1 && (p.role == RoleId::CenterBack || p.role == RoleId::FullBack)) {
+                    const int b = find_bench_for_role(team_id, p.role, true);
+                    if (b >= 0) {
+                        did_ht = perform_substitution(state, team_id, i, static_cast<uint8_t>(b), true, events);
+                    }
+                }
+            }
+            if (!did_ht && (opp_score - my_score >= 2)) {
+                int tired_att = -1;
+                float min_stam = 1.1f;
+                for (uint8_t i = start; i < static_cast<uint8_t>(start + 11u); ++i) {
+                    const auto& p = state.players[i];
+                    if (p.sent_off || i == active_gk || (p.player_id >= 200u && p.player_id < 214u)) continue;
+                    if (p.role == RoleId::Forward || p.role == RoleId::Winger) {
+                        if (p.stamina_pct < min_stam) {
+                            min_stam = p.stamina_pct;
+                            tired_att = i;
+                        }
+                    }
+                }
+                if (tired_att >= 0) {
+                    const int b = find_bench_for_role(team_id, state.players[static_cast<std::size_t>(tired_att)].role, false);
+                    if (b >= 0) {
+                        perform_substitution(state, team_id, static_cast<uint8_t>(tired_att), static_cast<uint8_t>(b), true, events);
+                    }
+                }
+            }
+            continue;
+        }
+
+        // 3. Second-half staged fatigue / caution / chasing windows (max 5 subs, max 3 non-HT windows)
+        if (state.half != 2 || match_min < 55.0f) continue;
+
+        uint8_t target_subs = 0u;
+        if (match_min >= 82.0f) {
+            target_subs = 5u;
+        } else if (match_min >= 74.0f) {
+            target_subs = 4u;
+        } else if (match_min >= 66.0f) {
+            target_subs = chasing ? 3u : 2u;
+        } else if (match_min >= 56.0f) {
+            target_subs = 1u;
+        }
+        if (team_subs.subs_used >= target_subs) continue;
+
+        int max_this_stop = (match_min >= 69.0f || team_subs.windows_used >= 2u) ? 2 : 1;
+        for (int s = 0; s < max_this_stop && team_subs.subs_used < std::min<uint8_t>(target_subs, 5u); ++s) {
+            int chosen_out = -1;
+            int chosen_bench = -1;
+
+            for (uint8_t i = start; i < static_cast<uint8_t>(start + 11u); ++i) {
+                if (static_cast<int8_t>(i) == state.restart_taker_slot) continue;
+                const auto& p = state.players[i];
+                if (p.sent_off || i == active_gk || (p.player_id >= 200u && p.player_id < 214u)) continue;
+                if (p.yellow_cards >= 1 && (p.role == RoleId::CenterBack || p.role == RoleId::FullBack)) {
+                    const int b = find_bench_for_role(team_id, p.role, true);
+                    if (b >= 0) {
+                        chosen_out = i;
+                        chosen_bench = b;
+                        break;
+                    }
+                }
+            }
+
+            if (chosen_out < 0 && chasing) {
+                float min_stam = 0.96f;
+                for (uint8_t i = start; i < static_cast<uint8_t>(start + 11u); ++i) {
+                    if (static_cast<int8_t>(i) == state.restart_taker_slot) continue;
+                    const auto& p = state.players[i];
+                    if (p.sent_off || i == active_gk || (p.player_id >= 200u && p.player_id < 214u)) continue;
+                    if ((p.role == RoleId::Forward || p.role == RoleId::Winger || p.role == RoleId::Midfielder) &&
+                        p.stamina_pct < min_stam) {
+                        const int b = find_bench_for_role(team_id, p.role, false);
+                        if (b >= 0) {
+                            min_stam = p.stamina_pct;
+                            chosen_out = i;
+                            chosen_bench = b;
+                        }
+                    }
+                }
+            }
+
+            if (chosen_out < 0) {
+                const float fatigue_thresh = (match_min >= 74.0f) ? 0.94f : 0.90f;
+                float min_stam = fatigue_thresh;
+                for (uint8_t i = start; i < static_cast<uint8_t>(start + 11u); ++i) {
+                    if (static_cast<int8_t>(i) == state.restart_taker_slot) continue;
+                    const auto& p = state.players[i];
+                    if (p.sent_off || i == active_gk || (p.player_id >= 200u && p.player_id < 214u)) continue;
+                    if (p.stamina_pct < min_stam) {
+                        const int b = find_bench_for_role(team_id, p.role, false);
+                        if (b >= 0) {
+                            min_stam = p.stamina_pct;
+                            chosen_out = i;
+                            chosen_bench = b;
+                        }
+                    }
+                }
+            }
+
+            if (chosen_out < 0 || chosen_bench < 0) break;
+            if (!perform_substitution(state, team_id, static_cast<uint8_t>(chosen_out), static_cast<uint8_t>(chosen_bench), false, events)) {
+                break;
+            }
+        }
     }
 }
 
@@ -472,6 +718,7 @@ void MatchRules::setup_kickoff(MatchState& state, uint8_t kicking_team) {
     state.ball.owner_slot = -1;
     state.ball.claim_lock_ticks = 0;
     state.shot_active = false;
+    state.shot_is_header = false;
     state.open_play_pass_active = false;
     state.penalty_in_flight = false;
     state.penalty_taker_slot = -1;
@@ -701,10 +948,17 @@ void MatchRules::execute_restart(MatchState& state, std::vector<MatchEvent>& eve
         vz = 1.6f;
     } else if (prev_state == PlayState::GoalKick) {
         speed = std::clamp(16.0f + dist * 0.35f, 16.0f, 26.0f);
-        vz = 3.2f;
+        if (dist > 18.0f) {
+            const float est_t = std::clamp(dist / std::max(speed * 0.85f, 1.0f), 0.9f, 2.2f);
+            vz = std::clamp((2.10f + 0.5f * 9.81f * est_t * est_t) / est_t, 5.2f, 9.8f);
+        } else {
+            vz = 3.2f;
+        }
     } else if (prev_state == PlayState::Corner) {
-        speed = std::clamp(14.0f + dist * 0.35f, 14.0f, 24.0f);
-        vz = 3.6f;
+        speed = std::clamp(15.0f + dist * 0.24f, 15.0f, 23.0f);
+        // Loft corner cleanly into the 1.65-2.65m aerial duel band near target box runner
+        const float est_t = std::clamp(dist / std::max(speed * 0.85f, 1.0f), 0.75f, 2.2f);
+        vz = std::clamp((2.15f + 0.5f * 9.81f * est_t * est_t) / est_t, 4.4f, 9.8f);
         restart_spin.z = ((ball_2d.y >= 0.0f) ? 1.0f : -1.0f) * attack_dir * 16.0f;
     } else if (prev_state == PlayState::FreeKick && dist > 18.0f) {
         vz = std::clamp(1.8f + (dist - 18.0f) * 0.16f, 1.8f, 4.2f);
@@ -763,44 +1017,85 @@ void MatchRules::execute_restart(MatchState& state, std::vector<MatchEvent>& eve
 
     state.play_state = PlayState::OpenPlay;
     state.restart_taker_slot = -1;
+    state.subs[0].in_stoppage_window = false;
+    state.subs[1].in_stoppage_window = false;
 }
 
 void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
-    // 1. Half-time and Full-time clock boundaries
-    if (state.tick == Pitch::TICKS_PER_HALF && state.half == 1) {
-        state.play_state = PlayState::HalfTime;
-        state.half = 2;
-        state.kickoff_team = 1; // Away team kicks off 2nd half
-        state.restart_timer_ticks = 40;
-        state.ball.owner_slot = -1;
-        state.ball.velocity = Vec3{0.0f, 0.0f, 0.0f};
-        state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
-        state.ball.prev_position = state.ball.position;
-        state.shot_active = false;
-        state.penalty_in_flight = false;
-        state.open_play_pass_active = false;
-        clear_offside_snapshot(state);
-
-        MatchEvent evt{};
-        evt.tick = state.tick;
-        evt.type = EventType::HalfTime;
-        events.push_back(evt);
-        return;
-    }
-
-    if (state.tick >= Pitch::TICKS_FULL_TIME) {
-        if (state.play_state != PlayState::FullTime) {
-            state.play_state = PlayState::FullTime;
-            state.ball.owner_slot = -1;
-            state.shot_active = false;
-            state.penalty_in_flight = false;
-            clear_offside_snapshot(state);
-
-            MatchEvent evt{};
-            evt.tick = state.tick;
-            evt.type = EventType::FullTime;
-            events.push_back(evt);
+    // 1. Dynamic Half-time and Full-time clock boundaries with stoppage time & live-play grace
+    if (state.half == 1) {
+        if (!state.half1_stoppage_locked && state.tick >= Pitch::TICKS_PER_HALF) {
+            const uint32_t added = (state.stoppage_accum_half1 > 0u)
+                ? std::clamp(((state.stoppage_accum_half1 + 600u) / 1200u) * 1200u,
+                             1200u, Pitch::MAX_STOPPAGE_TICKS_HALF1)
+                : 0u;
+            state.half1_end_tick = Pitch::TICKS_PER_HALF + added;
+            state.stoppage_added_min_half1 = static_cast<uint8_t>(added / 1200u);
+            state.half1_stoppage_locked = true;
         }
+        if (state.half1_stoppage_locked && state.tick >= state.half1_end_tick) {
+            const bool live_critical = state.shot_active ||
+                                       state.penalty_in_flight ||
+                                       state.play_state == PlayState::Penalty;
+            if (!live_critical || state.tick >= state.half1_end_tick + Pitch::LIVE_PLAY_GRACE_TICKS) {
+                state.half1_end_tick = state.tick;
+                state.half2_end_tick = state.half1_end_tick + Pitch::TICKS_PER_HALF;
+                state.play_state = PlayState::HalfTime;
+                state.half = 2;
+                state.ht_subs_done = false;
+                state.kickoff_team = 1; // Away team kicks off 2nd half
+                state.restart_timer_ticks = 40;
+                state.subs[0].in_stoppage_window = false;
+                state.subs[1].in_stoppage_window = false;
+                state.ball.owner_slot = -1;
+                state.ball.velocity = Vec3{0.0f, 0.0f, 0.0f};
+                state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
+                state.ball.prev_position = state.ball.position;
+                state.shot_active = false;
+                state.shot_is_header = false;
+                state.penalty_in_flight = false;
+                state.open_play_pass_active = false;
+                clear_offside_snapshot(state);
+
+                MatchEvent evt{};
+                evt.tick = state.tick;
+                evt.type = EventType::HalfTime;
+                events.push_back(evt);
+                return;
+            }
+        }
+    } else if (state.play_state != PlayState::FullTime) {
+        const uint32_t half2_reg_end = state.half1_end_tick + Pitch::TICKS_PER_HALF;
+        if (!state.half2_stoppage_locked && state.tick >= half2_reg_end) {
+            const uint32_t added = (state.stoppage_accum_half2 > 0u)
+                ? std::clamp(((state.stoppage_accum_half2 + 600u) / 1200u) * 1200u,
+                             1200u, Pitch::MAX_STOPPAGE_TICKS_HALF2)
+                : 0u;
+            state.half2_end_tick = half2_reg_end + added;
+            state.stoppage_added_min_half2 = static_cast<uint8_t>(added / 1200u);
+            state.half2_stoppage_locked = true;
+        }
+        if (state.half2_stoppage_locked && state.tick >= state.half2_end_tick) {
+            const bool live_critical = state.shot_active ||
+                                       state.penalty_in_flight ||
+                                       state.play_state == PlayState::Penalty;
+            if (!live_critical || state.tick >= state.half2_end_tick + Pitch::LIVE_PLAY_GRACE_TICKS) {
+                state.half2_end_tick = state.tick;
+                state.play_state = PlayState::FullTime;
+                state.ball.owner_slot = -1;
+                state.shot_active = false;
+                state.shot_is_header = false;
+                state.penalty_in_flight = false;
+                clear_offside_snapshot(state);
+
+                MatchEvent evt{};
+                evt.tick = state.tick;
+                evt.type = EventType::FullTime;
+                events.push_back(evt);
+                return;
+            }
+        }
+    } else {
         return;
     }
 
@@ -810,12 +1105,17 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
             state.restart_timer_ticks--;
         }
         if (state.restart_timer_ticks == 0) {
+            evaluate_substitutions(state, false, events);
             setup_kickoff(state, state.kickoff_team);
         }
         return;
     }
 
     if (state.play_state == PlayState::HalfTime) {
+        if (!state.ht_subs_done) {
+            state.ht_subs_done = true;
+            evaluate_substitutions(state, true, events);
+        }
         if (state.restart_timer_ticks > 0) {
             state.restart_timer_ticks--;
         }
@@ -857,6 +1157,7 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
                 ? (state.shot_active ? state.shot_shooter_slot : int8_t{-1})
                 : int8_t{-1};
             goal_evt.location = Vec2{goal_x, y_cross};
+            goal_evt.xg_value = (!is_own_goal && state.shot_is_header) ? 1.0f : 0.0f;
 
             if (home_scored) {
                 state.score_home++;
@@ -867,10 +1168,12 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
             }
 
             events.push_back(goal_evt);
+            add_stoppage_ticks(state, 500u);
             state.play_state = PlayState::GoalScored;
             state.restart_timer_ticks = 60; // 3 seconds celebration delay
             state.ball.owner_slot = -1;
             state.shot_active = false;
+            state.shot_is_header = false;
             state.penalty_in_flight = false;
             state.open_play_pass_active = false;
             clear_offside_snapshot(state);
@@ -898,6 +1201,7 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
 
             state.ball.owner_slot = -1;
             state.shot_active = false;
+            state.shot_is_header = false;
             state.penalty_in_flight = false;
             state.open_play_pass_active = false;
             clear_offside_snapshot(state);
@@ -928,6 +1232,8 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
                 evt.primary_slot = state.restart_taker_slot;
                 evt.location = state.restart_spot;
                 events.push_back(evt);
+                add_stoppage_ticks(state, 40u);
+                evaluate_substitutions(state, false, events);
             } else {
                 // Goal Kick
                 const float gk_x = (ball.position.x > 0.0f)
@@ -949,6 +1255,7 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
                 evt.primary_slot = state.restart_taker_slot;
                 evt.location = state.restart_spot;
                 events.push_back(evt);
+                evaluate_substitutions(state, false, events);
             }
             return;
         }
@@ -971,6 +1278,7 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
             state.restart_spot = Vec2{throw_x, throw_y};
             state.ball.owner_slot = -1;
             state.shot_active = false;
+            state.shot_is_header = false;
             state.penalty_in_flight = false;
             state.open_play_pass_active = false;
             clear_offside_snapshot(state);
@@ -991,6 +1299,7 @@ void MatchRules::evaluate(MatchState& state, std::vector<MatchEvent>& events) {
             evt.primary_slot = state.restart_taker_slot;
             evt.location = state.restart_spot;
             events.push_back(evt);
+            evaluate_substitutions(state, false, events);
             return;
         }
     }

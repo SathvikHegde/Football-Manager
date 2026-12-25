@@ -33,18 +33,18 @@ public:
                           uint8_t home_rating,
                           uint8_t away_rating);
     void step_tick(MatchState& state);
-    void simulate_match(MatchState& state, MatchRecording& recording, uint32_t max_ticks = Pitch::TICKS_FULL_TIME);
+    void simulate_match(MatchState& state, MatchRecording& recording, uint32_t max_ticks = Pitch::TICKS_SAFETY_CAP);
     void simulate_match(MatchState& state,
                         MatchRecording& recording,
                         CheckpointManager& checkpoints,
-                        uint32_t max_ticks = Pitch::TICKS_FULL_TIME);
+                        uint32_t max_ticks = Pitch::TICKS_SAFETY_CAP);
     void simulate_headless(MatchState& state,
                            MatchStats& stats,
-                           uint32_t max_ticks = Pitch::TICKS_FULL_TIME);
+                           uint32_t max_ticks = Pitch::TICKS_SAFETY_CAP);
     void resume_simulation(MatchState& state,
                            MatchRecording& recording,
                            CheckpointManager& checkpoints,
-                           uint32_t max_ticks = Pitch::TICKS_FULL_TIME);
+                           uint32_t max_ticks = Pitch::TICKS_SAFETY_CAP);
     bool rollback_to_tick(MatchState& state,
                           MatchRecording& recording,
                           CheckpointManager& checkpoints,
@@ -53,7 +53,7 @@ public:
                                  MatchRecording& recording,
                                  CheckpointManager& checkpoints,
                                  uint32_t target_tick,
-                                 uint32_t max_ticks = Pitch::TICKS_FULL_TIME);
+                                 uint32_t max_ticks = Pitch::TICKS_SAFETY_CAP);
     bool rollback_and_resimulate(MatchState& state,
                                  MatchRecording& recording,
                                  CheckpointManager& checkpoints,
@@ -62,14 +62,14 @@ public:
                                  FormationId formation,
                                  float defensive_line,
                                  float pressing_intensity,
-                                 uint32_t max_ticks = Pitch::TICKS_FULL_TIME);
+                                 uint32_t max_ticks = Pitch::TICKS_SAFETY_CAP);
     bool rollback_and_resimulate(MatchState& state,
                                  MatchRecording& recording,
                                  CheckpointManager& checkpoints,
                                  uint32_t target_tick,
                                  const TacticalConfig* new_home_tactics,
                                  const TacticalConfig* new_away_tactics,
-                                 uint32_t max_ticks = Pitch::TICKS_FULL_TIME);
+                                 uint32_t max_ticks = Pitch::TICKS_SAFETY_CAP);
     void run_sandbox_demo(MatchState& state, MatchRecording& recording, uint32_t ticks = 1000);
 
     [[nodiscard]] const std::vector<MatchEvent>& recent_events() const { return recent_events_; }

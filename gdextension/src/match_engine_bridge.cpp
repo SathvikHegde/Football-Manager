@@ -60,6 +60,8 @@ const char* event_type_to_str(fm::EventType et) {
         case fm::EventType::RedCard:         return "RedCard";
         case fm::EventType::PenaltyAwarded:  return "PenaltyAwarded";
         case fm::EventType::FreeKick:        return "FreeKick";
+        case fm::EventType::AerialDuel:      return "AerialDuel";
+        case fm::EventType::Substitution:    return "Substitution";
         default:                             return "Event";
     }
 }
@@ -111,6 +113,10 @@ std::string format_event_message(const fm::MatchEvent& evt) {
         case fm::EventType::FreeKick:
             return "Free kick for " + std::string((evt.primary_slot >= 0 && evt.primary_slot < 11) ? "Home" : "Away")
                 + " (" + p1 + ")";
+        case fm::EventType::AerialDuel:
+            return "Aerial duel won by " + p1 + " over " + p2;
+        case fm::EventType::Substitution:
+            return "Substitution: " + p1 + " off (bench #" + std::to_string(static_cast<int>(evt.secondary_slot) + 1) + " on)";
         case fm::EventType::RestartRelease:
             return (evt.xg_value >= 0.5f)
                 ? ("Throw-in taken by " + p1 + " to " + p2)
@@ -194,6 +200,42 @@ Dictionary make_tactics_dict(int team_id,
     return d;
 }
 
+String format_match_clock(uint32_t tick, uint8_t half, uint32_t half1_end_tick, uint8_t stoppage_added_min, int& out_stoppage_sec) {
+    char buf[40];
+    if (half <= 1u) {
+        if (tick > fm::Pitch::TICKS_PER_HALF) {
+            out_stoppage_sec = static_cast<int>((tick - fm::Pitch::TICKS_PER_HALF) / 20u);
+            if (stoppage_added_min > 0u) {
+                std::snprintf(buf, sizeof(buf), "45+%d:%02d (+%u)",
+                              out_stoppage_sec / 60, out_stoppage_sec % 60, static_cast<unsigned>(stoppage_added_min));
+            } else {
+                std::snprintf(buf, sizeof(buf), "45+%d:%02d", out_stoppage_sec / 60, out_stoppage_sec % 60);
+            }
+            return String(buf);
+        }
+        out_stoppage_sec = 0;
+        const int sec = static_cast<int>(tick / 20u);
+        std::snprintf(buf, sizeof(buf), "%02d:%02d", sec / 60, sec % 60);
+        return String(buf);
+    }
+
+    const uint32_t h2_elapsed = (tick > half1_end_tick) ? (tick - half1_end_tick) : 0u;
+    if (h2_elapsed > fm::Pitch::TICKS_PER_HALF) {
+        out_stoppage_sec = static_cast<int>((h2_elapsed - fm::Pitch::TICKS_PER_HALF) / 20u);
+        if (stoppage_added_min > 0u) {
+            std::snprintf(buf, sizeof(buf), "90+%d:%02d (+%u)",
+                          out_stoppage_sec / 60, out_stoppage_sec % 60, static_cast<unsigned>(stoppage_added_min));
+        } else {
+            std::snprintf(buf, sizeof(buf), "90+%d:%02d", out_stoppage_sec / 60, out_stoppage_sec % 60);
+        }
+        return String(buf);
+    }
+    out_stoppage_sec = 0;
+    const int sec = 2700 + static_cast<int>(h2_elapsed / 20u);
+    std::snprintf(buf, sizeof(buf), "%02d:%02d", sec / 60, sec % 60);
+    return String(buf);
+}
+
 } // namespace
 
 void MatchEngineBridge::_bind_methods() {
@@ -231,18 +273,29 @@ String MatchEngineBridge::get_engine_version() const {
     return String(fm::engine_version().data());
 }
 
+void MatchEngineBridge::refresh_cached_half_bounds() {
+    half1_end_tick_ = fm::Pitch::TICKS_PER_HALF;
+    for (const auto& evt : recording_.events()) {
+        if (evt.type == fm::EventType::HalfTime) {
+            half1_end_tick_ = evt.tick;
+            break;
+        }
+    }
+}
+
 void MatchEngineBridge::initialize_match(uint64_t seed) {
     initial_seed_ = seed;
     pending_home_edit_ = PendingTacticalEdit{};
     pending_away_edit_ = PendingTacticalEdit{};
     last_sim_time_ms_ = 0.0;
+    half1_end_tick_ = fm::Pitch::TICKS_PER_HALF;
     simulator_.initialize_match(current_state_, seed);
     recording_.clear();
     checkpoint_mgr_.clear();
 }
 
 void MatchEngineBridge::simulate_full_match() {
-    if (current_state_.tick >= fm::Pitch::TICKS_FULL_TIME ||
+    if (current_state_.tick >= fm::Pitch::TICKS_SAFETY_CAP ||
         current_state_.play_state == fm::PlayState::FullTime) {
         simulator_.initialize_match(current_state_, initial_seed_);
     }
@@ -250,9 +303,10 @@ void MatchEngineBridge::simulate_full_match() {
     pending_away_edit_ = PendingTacticalEdit{};
 
     const auto t0 = std::chrono::steady_clock::now();
-    simulator_.simulate_match(current_state_, recording_, checkpoint_mgr_, fm::Pitch::TICKS_FULL_TIME);
+    simulator_.simulate_match(current_state_, recording_, checkpoint_mgr_, fm::Pitch::TICKS_SAFETY_CAP);
     const auto t1 = std::chrono::steady_clock::now();
     last_sim_time_ms_ = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    refresh_cached_half_bounds();
 }
 
 void MatchEngineBridge::run_sandbox_demo() {
@@ -283,6 +337,9 @@ Dictionary MatchEngineBridge::get_match_metadata() const {
     meta["last_sim_ms"] = last_sim_time_ms_;
     meta["seed"] = static_cast<int64_t>(initial_seed_);
     meta["version"] = String(fm::engine_version().data());
+    meta["half1_end_tick"] = static_cast<int>(half1_end_tick_);
+    meta["stoppage_min_h1"] = static_cast<int>(current_state_.stoppage_added_min_half1);
+    meta["stoppage_min_h2"] = static_cast<int>(current_state_.stoppage_added_min_half2);
     return meta;
 }
 
@@ -290,11 +347,18 @@ Dictionary MatchEngineBridge::get_tick_hud_state(int tick) const {
     Dictionary hud;
     if (tick >= 0 && static_cast<std::size_t>(tick) < recording_.frame_count()) {
         const auto& meta = recording_.get_frame_meta(static_cast<std::size_t>(tick));
+        int stoppage_sec = 0;
+        const String clock_text = format_match_clock(
+            static_cast<uint32_t>(tick + 1), meta.half, half1_end_tick_, meta.stoppage_added_min, stoppage_sec);
         hud["score_home"] = meta.score_home;
         hud["score_away"] = meta.score_away;
         hud["play_state"] = static_cast<int>(meta.play_state);
         hud["play_state_name"] = String(play_state_to_str(meta.play_state));
         hud["half"] = meta.half;
+        hud["half1_end_tick"] = static_cast<int>(half1_end_tick_);
+        hud["stoppage_added_min"] = static_cast<int>(meta.stoppage_added_min);
+        hud["stoppage_sec"] = stoppage_sec;
+        hud["clock_text"] = clock_text;
         hud["home_formation"] = static_cast<int>(meta.home_formation);
         hud["away_formation"] = static_cast<int>(meta.away_formation);
         hud["home_formation_name"] = String(fm::formation_name(meta.home_formation).data());
@@ -309,6 +373,10 @@ Dictionary MatchEngineBridge::get_tick_hud_state(int tick) const {
         hud["play_state"] = static_cast<int>(fm::PlayState::Kickoff);
         hud["play_state_name"] = String("Kickoff");
         hud["half"] = 1;
+        hud["half1_end_tick"] = static_cast<int>(half1_end_tick_);
+        hud["stoppage_added_min"] = 0;
+        hud["stoppage_sec"] = 0;
+        hud["clock_text"] = String("00:00");
         hud["home_formation"] = static_cast<int>(current_state_.home_tactics.formation);
         hud["away_formation"] = static_cast<int>(current_state_.away_tactics.formation);
         hud["home_formation_name"] = String(fm::formation_name(current_state_.home_tactics.formation).data());
@@ -481,7 +549,7 @@ void MatchEngineBridge::rollback_and_resimulate(int target_tick) {
     }
 
     const uint32_t clamped_tick = static_cast<uint32_t>(
-        std::clamp(target_tick, 0, static_cast<int>(fm::Pitch::TICKS_FULL_TIME)));
+        std::clamp(target_tick, 0, static_cast<int>(fm::Pitch::TICKS_SAFETY_CAP)));
 
     const PendingTacticalEdit home_edit = pending_home_edit_;
     const PendingTacticalEdit away_edit = pending_away_edit_;
@@ -521,11 +589,12 @@ void MatchEngineBridge::rollback_and_resimulate(int target_tick) {
     const auto t0 = std::chrono::steady_clock::now();
     if (!simulator_.rollback_and_resimulate(
             current_state_, recording_, checkpoint_mgr_, clamped_tick,
-            home_ptr, away_ptr, fm::Pitch::TICKS_FULL_TIME)) {
+            home_ptr, away_ptr, fm::Pitch::TICKS_SAFETY_CAP)) {
         return;
     }
     const auto t1 = std::chrono::steady_clock::now();
     last_sim_time_ms_ = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    refresh_cached_half_bounds();
 }
 
 } // namespace godot

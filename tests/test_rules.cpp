@@ -717,3 +717,167 @@ TEST_CASE("Stage 5C - Shooting-Range Free Kick Forms Wall & Resolves Cleanly", "
     REQUIRE(std::isfinite(state.ball.position.x));
     REQUIRE(std::isfinite(state.ball.position.y));
 }
+
+TEST_CASE("Stage 5D - Enum Wire Indices Preserved & Appended Strictly (28..29)", "[rules]") {
+    REQUIRE(static_cast<uint8_t>(fm::EventType::FreeKick) == 27);
+    REQUIRE(static_cast<uint8_t>(fm::EventType::AerialDuel) == 28);
+    REQUIRE(static_cast<uint8_t>(fm::EventType::Substitution) == 29);
+    REQUIRE(fm::Pitch::TICKS_SAFETY_CAP > fm::Pitch::TICKS_FULL_TIME);
+}
+
+TEST_CASE("Stage 5D - High Ball Triggers AerialDuel & Headers Can Score Goals", "[rules]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    sim.initialize_match(state, 54001ULL);
+    state.half = 1;
+    state.play_state = fm::PlayState::OpenPlay;
+
+    // 1. Contested aerial ball at z = 2.15m in midfield -> triggers AerialDuel
+    for (std::size_t i = 0; i < 22; ++i) {
+        state.players[i].position = fm::Vec2{(i < 11) ? -35.0f : 35.0f, 26.0f};
+        state.players[i].velocity = fm::Vec2{0.0f, 0.0f};
+        state.players[i].action_cooldown_ticks = 0;
+        state.players[i].move_target = state.players[i].position;
+    }
+    state.players[6].position = fm::Vec2{0.0f, -0.35f};
+    state.players[17].position = fm::Vec2{0.0f, 0.35f};
+    state.ball.owner_slot = -1;
+    state.ball.last_touch_slot = 5;
+    state.ball.last_touch_team = 0;
+    state.ball.claim_lock_ticks = 0;
+    state.ball.position = fm::Vec3{0.0f, 0.0f, 2.15f};
+    state.ball.prev_position = fm::Vec3{-0.4f, 0.0f, 2.20f};
+    state.ball.velocity = fm::Vec3{8.0f, 0.0f, -0.6f};
+
+    sim.step_tick(state);
+    bool found_duel = false;
+    for (const auto& evt : sim.recent_events()) {
+        if (evt.type == fm::EventType::AerialDuel) {
+            found_duel = true;
+            REQUIRE((evt.primary_slot == 6 || evt.primary_slot == 17));
+            REQUIRE((evt.secondary_slot == 6 || evt.secondary_slot == 17));
+            REQUIRE(evt.primary_slot != evt.secondary_slot);
+        }
+    }
+    REQUIRE(found_duel);
+
+    // 2. Attacking headers inside 6-yard box produce valid Shot and Goal outcomes
+    bool saw_header_shot = false;
+    bool saw_header_goal = false;
+    for (uint64_t seed = 1ULL; seed <= 80ULL && !(saw_header_shot && saw_header_goal); ++seed) {
+        fm::MatchState hs{};
+        sim.initialize_match(hs, 8000ULL + seed);
+        hs.half = 1;
+        hs.play_state = fm::PlayState::OpenPlay;
+        for (std::size_t i = 0; i < 22; ++i) {
+            hs.players[i].position = fm::Vec2{-25.0f, -20.0f};
+            hs.players[i].velocity = fm::Vec2{0.0f, 0.0f};
+            hs.players[i].action_cooldown_ticks = 0;
+        }
+        hs.players[9].position = fm::Vec2{46.5f, 0.0f};
+        hs.players[9].attrs.shooting = 18;
+        hs.players[11].position = fm::Vec2{51.0f, 2.8f}; // Slightly off-center so headers can beat GK
+        hs.ball.owner_slot = -1;
+        hs.ball.last_touch_slot = 8;
+        hs.ball.last_touch_team = 0;
+        hs.ball.claim_lock_ticks = 0;
+        hs.ball.position = fm::Vec3{46.6f, 0.0f, 2.10f};
+        hs.ball.prev_position = fm::Vec3{46.2f, 0.4f, 2.18f};
+        hs.ball.velocity = fm::Vec3{6.0f, -4.0f, -0.5f};
+
+        sim.step_tick(hs);
+        for (const auto& evt : sim.recent_events()) {
+            if (evt.type == fm::EventType::Shot && evt.secondary_slot == -2) {
+                saw_header_shot = true;
+            }
+        }
+        for (int step = 0; step < 30; ++step) {
+            sim.step_tick(hs);
+            for (const auto& evt : sim.recent_events()) {
+                if (evt.type == fm::EventType::Goal && evt.xg_value >= 0.5f) {
+                    saw_header_goal = true;
+                }
+            }
+            if (saw_header_goal || hs.play_state == fm::PlayState::GoalScored) break;
+        }
+    }
+    REQUIRE(saw_header_shot);
+    REQUIRE(saw_header_goal);
+}
+
+TEST_CASE("Stage 5D - Stoppage Time Extends Halves & Live-Play Grace Protects Active Shot", "[rules]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    sim.initialize_match(state, 54002ULL);
+
+    // Accumulate stoppage time in 1H (> 1200 ticks -> >= 2 min added)
+    fm::MatchRules::add_stoppage_ticks(state, 2000u);
+    state.tick = fm::Pitch::TICKS_PER_HALF;
+    std::vector<fm::MatchEvent> evts;
+    fm::MatchRules::evaluate(state, evts);
+    REQUIRE(state.half1_stoppage_locked);
+    REQUIRE(state.half1_end_tick > fm::Pitch::TICKS_PER_HALF);
+    REQUIRE(state.play_state != fm::PlayState::HalfTime);
+
+    // At half1_end_tick while a live shot is active, HalfTime MUST wait (grace window)
+    state.tick = state.half1_end_tick;
+    state.shot_active = true;
+    fm::MatchRules::evaluate(state, evts);
+    REQUIRE(state.play_state != fm::PlayState::HalfTime);
+
+    // Once the shot clears (or grace expires), HalfTime blows cleanly
+    state.shot_active = false;
+    state.tick = state.half1_end_tick + 5u;
+    fm::MatchRules::evaluate(state, evts);
+    REQUIRE(state.play_state == fm::PlayState::HalfTime);
+    REQUIRE(state.half == 2);
+}
+
+TEST_CASE("Stage 5D - Substitutions Enforce 5-Sub / 3-Window Cap & Reset Stamina", "[rules]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    sim.initialize_match(state, 54003ULL);
+    state.half = 2;
+    state.play_state = fm::PlayState::ThrowIn;
+
+    std::vector<fm::MatchEvent> evts;
+    // Window 1: 2 subs share 1 window
+    state.players[5].stamina_pct = 0.55f;
+    state.players[6].stamina_pct = 0.55f;
+    REQUIRE(fm::MatchRules::perform_substitution(state, 0, 5, 5, false, evts));
+    REQUIRE(fm::MatchRules::perform_substitution(state, 0, 6, 3, false, evts));
+    REQUIRE(state.players[5].stamina_pct == 1.0f);
+    REQUIRE(state.players[6].stamina_pct == 1.0f);
+    REQUIRE(state.subs[0].subs_used == 2);
+    REQUIRE(state.subs[0].windows_used == 1);
+
+    // End stoppage -> new window
+    state.subs[0].in_stoppage_window = false;
+    REQUIRE(fm::MatchRules::perform_substitution(state, 0, 7, 4, false, evts));
+    REQUIRE(state.subs[0].windows_used == 2);
+
+    // Window 3: 2 more subs hit the 5-sub cap
+    state.subs[0].in_stoppage_window = false;
+    REQUIRE(fm::MatchRules::perform_substitution(state, 0, 2, 1, false, evts));
+    REQUIRE(fm::MatchRules::perform_substitution(state, 0, 1, 2, false, evts));
+    REQUIRE(state.subs[0].subs_used == 5);
+    REQUIRE(state.subs[0].windows_used == 3);
+
+    // 6th substitution MUST be rejected even during halftime
+    state.subs[0].in_stoppage_window = false;
+    REQUIRE_FALSE(fm::MatchRules::perform_substitution(state, 0, 9, 6, true, evts));
+
+    // Separate team verifies 3-window cap prevents a 4th non-HT window even with subs left
+    REQUIRE(fm::MatchRules::perform_substitution(state, 1, 16, 5, false, evts));
+    state.subs[1].in_stoppage_window = false;
+    REQUIRE(fm::MatchRules::perform_substitution(state, 1, 17, 3, false, evts));
+    state.subs[1].in_stoppage_window = false;
+    REQUIRE(fm::MatchRules::perform_substitution(state, 1, 18, 4, false, evts));
+    state.subs[1].in_stoppage_window = false;
+    REQUIRE(state.subs[1].windows_used == 3);
+    REQUIRE_FALSE(fm::MatchRules::perform_substitution(state, 1, 13, 1, false, evts));
+    // Halftime does NOT consume a window, so a 4th sub IS allowed during HT
+    REQUIRE(fm::MatchRules::perform_substitution(state, 1, 13, 1, true, evts));
+    REQUIRE(state.subs[1].subs_used == 4);
+    REQUIRE(state.subs[1].windows_used == 3);
+}

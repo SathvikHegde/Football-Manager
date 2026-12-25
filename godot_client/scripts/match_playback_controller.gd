@@ -27,7 +27,8 @@ var replay_director: ReplayDirectorScript = null
 var intro_flyover: IntroFlyoverScript = null
 
 var current_seed: int = 12345
-var total_frames: int = 108000
+var total_frames: int = 0
+var half1_end_tick: int = 54000
 var current_frame_float: float = 0.0
 var is_playing: bool = true
 var playback_speed: float = 1.0
@@ -200,8 +201,9 @@ func run_new_match(seed: int) -> void:
 	_refresh_red_card_events()
 
 	var meta: Dictionary = bridge.get_match_metadata()
-	print("[GDExtension] Simulated 90m match (seed=%d, ticks=%d, checkpoints=%d, final=%d-%d, time=%.1f ms)" % [
-		seed, total_frames, int(meta.get("checkpoint_count", 0)),
+	half1_end_tick = int(meta.get("half1_end_tick", 54000))
+	print("[GDExtension] Simulated match (seed=%d, ticks=%d, ht=%d, checkpoints=%d, final=%d-%d, time=%.1f ms)" % [
+		seed, total_frames, half1_end_tick, int(meta.get("checkpoint_count", 0)),
 		int(meta.get("score_home", 0)), int(meta.get("score_away", 0)),
 		float(meta.get("last_sim_ms", 0.0))
 	])
@@ -209,6 +211,9 @@ func run_new_match(seed: int) -> void:
 		match_hud.setup_events(bridge.get_match_events())
 	emit_signal("match_loaded", seed, total_frames, meta)
 	_update_views_for_frame(0.0, true)
+
+func get_half_time_tick() -> int:
+	return clampi(half1_end_tick, 0, maxi(0, total_frames - 1)) if total_frames > 0 else half1_end_tick
 
 func get_current_tick() -> int:
 	return clampi(int(floor(current_frame_float)), 0, max(0, total_frames - 1))
@@ -315,6 +320,8 @@ func apply_rollback(team_id: int, formation_id: int, def_line: float, pressing: 
 	bridge.rollback_and_resimulate(target_tick)
 
 	total_frames = bridge.get_total_ticks()
+	var rb_meta: Dictionary = bridge.get_match_metadata()
+	half1_end_tick = int(rb_meta.get("half1_end_tick", 54000))
 	if pitch_3d:
 		pitch_3d.refresh_events(bridge)
 		pitch_3d.reset_motion_state(target_tick)
@@ -509,7 +516,8 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool, speed_
 			ball_speed,
 			vel_arr,
 			is_replay_pass,
-			sent_off_arr
+			sent_off_arr,
+			total_frames
 		)
 		if pitch_3d.has_method("update_scoreboard"):
 			pitch_3d.update_scoreboard(
@@ -517,7 +525,8 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool, speed_
 				int(hud_state.get("score_away", 0)),
 				t_floor,
 				int(hud_state.get("half", 1)),
-				play_state_id
+				play_state_id,
+				str(hud_state.get("clock_text", ""))
 			)
 
 	if match_hud and not is_replay_pass:

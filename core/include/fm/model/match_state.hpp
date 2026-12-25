@@ -51,6 +51,24 @@ struct OffsideSnapshot {
     [[nodiscard]] constexpr bool operator==(const OffsideSnapshot& o) const = default;
 };
 
+struct BenchPlayer {
+    uint32_t player_id{0};
+    RoleId role{RoleId::Midfielder};
+    PlayerAttributes attrs{};
+    bool used{false};
+
+    [[nodiscard]] constexpr bool operator==(const BenchPlayer& o) const = default;
+};
+
+struct TeamSubState {
+    uint8_t subs_used{0};
+    uint8_t windows_used{0};
+    bool in_stoppage_window{false};
+    std::array<BenchPlayer, 7> bench{};
+
+    [[nodiscard]] constexpr bool operator==(const TeamSubState& o) const = default;
+};
+
 struct MatchState {
     uint32_t tick{0};
     uint8_t half{1};
@@ -94,8 +112,27 @@ struct MatchState {
     int8_t penalty_taker_slot{-1};
     int8_t penalty_gk_guess{0}; // -1 = -Y dive, 0 = hold center, +1 = +Y dive
 
+    // Stage 5D: Aerial headers, dynamic stoppage time & 7-player bench substitutions
+    bool shot_is_header{false};
+    bool half1_stoppage_locked{false};
+    bool half2_stoppage_locked{false};
+    bool ht_subs_done{false};
+    uint8_t stoppage_added_min_half1{0};
+    uint8_t stoppage_added_min_half2{0};
+    uint32_t stoppage_accum_half1{0};
+    uint32_t stoppage_accum_half2{0};
+    uint32_t half1_end_tick{54000};
+    uint32_t half2_end_tick{108000};
+    std::array<TeamSubState, 2> subs{};
+
     [[nodiscard]] constexpr uint8_t gk_slot(uint8_t team_id) const noexcept {
         return (team_id == 0) ? home_gk_slot : away_gk_slot;
+    }
+
+    [[nodiscard]] constexpr uint8_t current_stoppage_added_min() const noexcept {
+        return (half == 1)
+            ? (half1_stoppage_locked ? stoppage_added_min_half1 : 0u)
+            : (half2_stoppage_locked ? stoppage_added_min_half2 : 0u);
     }
 
     [[nodiscard]] constexpr bool operator==(const MatchState& o) const = default;

@@ -10,7 +10,8 @@ enum class EventType : uint8_t {
     Corner = 12, GoalKick = 13, ThrowIn = 14, HalfTime = 15, FullTime = 16, TacticalChange = 17,
     OwnGoal = 18, ShotBlocked = 19, RestartRelease = 20, WoodworkHit = 21,
     Offside = 22, Foul = 23, YellowCard = 24, RedCard = 25,
-    PenaltyAwarded = 26, FreeKick = 27
+    PenaltyAwarded = 26, FreeKick = 27,
+    AerialDuel = 28, Substitution = 29
 };
 
 struct MatchEvent {

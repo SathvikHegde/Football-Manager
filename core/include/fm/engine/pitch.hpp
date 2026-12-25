@@ -21,6 +21,11 @@ namespace Pitch {
     constexpr float DT = 0.05f; // 20 Hz
     constexpr uint32_t TICKS_PER_HALF = 54000;
     constexpr uint32_t TICKS_FULL_TIME = 108000;
+    constexpr uint32_t MAX_STOPPAGE_TICKS_HALF1 = 4800; // 4 min ceiling
+    constexpr uint32_t MAX_STOPPAGE_TICKS_HALF2 = 7200; // 6 min ceiling
+    constexpr uint32_t LIVE_PLAY_GRACE_TICKS = 100;     // 5 s grace so live shots/penalties finish
+    constexpr uint32_t TICKS_SAFETY_CAP =
+        TICKS_FULL_TIME + MAX_STOPPAGE_TICKS_HALF1 + MAX_STOPPAGE_TICKS_HALF2 + LIVE_PLAY_GRACE_TICKS * 2;
 
     [[nodiscard]] constexpr bool is_in_bounds(const Vec2& pos) {
         return pos.x >= -HALF_LENGTH && pos.x <= HALF_LENGTH &&

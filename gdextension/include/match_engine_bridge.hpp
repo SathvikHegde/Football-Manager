@@ -34,6 +34,9 @@ private:
     PendingTacticalEdit pending_home_edit_{};
     PendingTacticalEdit pending_away_edit_{};
     double last_sim_time_ms_{0.0};
+    uint32_t half1_end_tick_{54000};
+
+    void refresh_cached_half_bounds();
 
 protected:
     static void _bind_methods();

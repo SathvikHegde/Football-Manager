@@ -9,7 +9,6 @@ const AR_MAX_SPEED: float = 6.2
 const REF_MIN_BALL_DIST: float = 4.8
 const REF_MIN_PLAYER_DIST: float = 3.2
 const WARMUP_START_TICK: int = 36000 # 30'
-const WARMUP_END_TICK: int = 108000  # 90'
 const NORTH_AR_Z: float = -35.05
 const SOUTH_AR_Z: float = 35.05
 const WARMUP_Z: float = -36.50
@@ -167,7 +166,8 @@ func update_officials(
 	play_state: int,
 	playback_speed: float,
 	is_playing: bool,
-	discontinuous: bool
+	discontinuous: bool,
+	total_frames: int = 0
 ) -> void:
 	var dt := clampf(delta, 0.001, 0.08)
 	var eff_dt := dt * clampf(playback_speed, 0.25, 4.0) if is_playing else 0.0
@@ -286,8 +286,9 @@ func update_officials(
 				ar_vel[i]
 			)
 
-	# 3. Warm-Up Substitutes (minutes 30'-90', North touchline apron z = -36.5, x in [-32..-20] & [+20..+32])
-	var want_subs := warmup_subs_enabled and (tick >= WARMUP_START_TICK and tick < WARMUP_END_TICK) and (play_state != 6 and play_state != 7)
+	# 3. Warm-Up Substitutes (minutes 30'-FT, hidden during HalfTime & FullTime)
+	var before_ft := (tick < total_frames) if total_frames > 0 else true
+	var want_subs := warmup_subs_enabled and (tick >= WARMUP_START_TICK and before_ft) and (play_state != 6 and play_state != 7)
 	if want_subs != sub_active:
 		sub_active = want_subs
 		_apply_visibility()

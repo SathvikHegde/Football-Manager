@@ -177,6 +177,9 @@ void MatchStats::accumulate_events_impl(const std::vector<MatchEvent>& events, c
                 team.shots++;
                 team.xg_total += evt.xg_value;
                 rstat.shots++;
+                if (evt.secondary_slot == -2) {
+                    team.headed_shots++;
+                }
 
                 const float goal_x = state
                     ? Pitch::target_goal_x(static_cast<uint8_t>(tid), state->half)
@@ -205,6 +208,9 @@ void MatchStats::accumulate_events_impl(const std::vector<MatchEvent>& events, c
                 break;
             case EventType::Goal:
                 rstat.goals++;
+                if (evt.xg_value >= 0.5f) {
+                    team.headed_goals++;
+                }
                 if (pen_team_ == tid && evt.tick >= pen_tick_ &&
                     evt.tick <= pen_tick_ + PEN_GOAL_WINDOW_TICKS) {
                     team.goals_penalty++;
@@ -283,6 +289,12 @@ void MatchStats::accumulate_events_impl(const std::vector<MatchEvent>& events, c
                 corner_team_ = -1;
                 pen_team_ = -1;
                 break;
+            case EventType::AerialDuel:
+                team.aerial_duels_won++;
+                break;
+            case EventType::Substitution:
+                team.substitutions_used++;
+                break;
             default:
                 break;
         }
@@ -292,6 +304,13 @@ void MatchStats::accumulate_events_impl(const std::vector<MatchEvent>& events, c
 void MatchStats::finalize(const MatchState& state) noexcept {
     home.goals = state.score_home;
     away.goals = state.score_away;
+    stoppage_ticks_half1 = (state.half1_end_tick > Pitch::TICKS_PER_HALF)
+        ? (state.half1_end_tick - Pitch::TICKS_PER_HALF)
+        : 0u;
+    const uint32_t half2_reg_end = state.half1_end_tick + Pitch::TICKS_PER_HALF;
+    stoppage_ticks_half2 = (state.half2_end_tick > half2_reg_end)
+        ? (state.half2_end_tick - half2_reg_end)
+        : 0u;
 }
 
 } // namespace fm

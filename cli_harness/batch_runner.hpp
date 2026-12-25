@@ -97,6 +97,8 @@ struct BatchAggregate {
     double headed_shots_per_match{0.0};
     double headed_goals_per_match{0.0};
     double subs_per_match{0.0};
+    double stoppage_min_h1{0.0};
+    double stoppage_min_h2{0.0};
 
     std::array<double, 6> role_shots_per_match{};
     std::array<double, 6> role_goals_per_match{};

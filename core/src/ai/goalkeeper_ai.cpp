@@ -166,10 +166,17 @@ void update_goalkeeper_position(MatchState& state, uint8_t gk_slot) {
         }
     }
 
-    // Loose ball inside own penalty box: GK sweeps if closest teammate
-    if (state.ball.owner_slot == -1 &&
+    // Loose or high cross ball inside own penalty box: GK sweeps/claims if closest teammate or high cross
+    if (state.ball.owner_slot == -1 && !state.shot_active &&
         Pitch::is_in_own_penalty_area(ball_2d, team_id, state.half)) {
         const float gk_dist_sq = (ball_2d - gk.position).length_sq();
+        const bool is_high_cross = (state.ball.position.z >= 1.50f && state.ball.position.z <= 2.65f);
+        if (is_high_cross && gk_dist_sq <= (10.5f * 10.5f)) {
+            const Vec2 ball_vel_2d{state.ball.velocity.x, state.ball.velocity.y};
+            gk.move_target = ball_2d + ball_vel_2d * 0.15f;
+            gk.current_action = ActionType::Intercept;
+            return;
+        }
         bool teammate_closer = false;
         const int8_t start = (team_id == 0) ? 0 : 11;
         for (int8_t i = start; i < start + 11; ++i) {
@@ -264,6 +271,7 @@ bool resolve_shot_intercept(MatchState& state, uint8_t gk_slot, std::vector<Matc
     events.push_back(save_evt);
 
     state.shot_active = false;
+    state.shot_is_header = false;
     state.penalty_in_flight = false;
     state.open_play_pass_active = false;
     state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};

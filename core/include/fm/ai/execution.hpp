@@ -20,6 +20,12 @@ void execute_set_piece_shot(MatchState& state,
                             uint8_t taker_slot,
                             bool is_penalty,
                             std::vector<MatchEvent>& events);
+// Stage 5D: Aerial header execution (returns 0.0=knockdown, 1.0=headed shot, 2.0=clearance)
+float execute_header(MatchState& state,
+                     uint8_t winner_slot,
+                     bool contested,
+                     int8_t loser_slot,
+                     std::vector<MatchEvent>& events);
 
 } // namespace AI
 } // namespace fm

@@ -194,7 +194,7 @@ func _connect_ui_controls() -> void:
 	if jump_0_btn:
 		jump_0_btn.pressed.connect(func(): jump_to_tick(0))
 	if jump_ht_btn:
-		jump_ht_btn.pressed.connect(func(): jump_to_tick(54000))
+		jump_ht_btn.pressed.connect(func(): jump_to_tick(playback.get_half_time_tick()))
 	if jump_60_btn:
 		jump_60_btn.pressed.connect(func(): jump_to_tick(72000))
 	if jump_75_btn:
@@ -249,7 +249,7 @@ func _update_cinema_scorebug(tick: int, hud_state: Dictionary) -> void:
 			int(hud_state.get("score_away", 0))
 		]
 	if cinema_clock_text:
-		cinema_clock_text.text = _format_clock(tick)
+		cinema_clock_text.text = str(hud_state.get("clock_text", _format_clock(tick)))
 	if cinema_half_text:
 		var ps := int(hud_state.get("play_state", 1))
 		if ps == 7:

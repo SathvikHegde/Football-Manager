@@ -87,6 +87,8 @@ BatchAggregate compute_aggregate(const std::vector<MatchStats>& stats, double wa
     uint64_t sum_headed_shots = 0;
     uint64_t sum_headed_goals = 0;
     uint64_t sum_subs = 0;
+    uint64_t sum_stop_h1 = 0;
+    uint64_t sum_stop_h2 = 0;
 
     std::array<uint64_t, 6> sum_role_shots{};
     std::array<uint64_t, 6> sum_role_goals{};
@@ -156,6 +158,8 @@ BatchAggregate compute_aggregate(const std::vector<MatchStats>& stats, double wa
         sum_headed_shots += static_cast<uint64_t>(m.home.headed_shots) + m.away.headed_shots;
         sum_headed_goals += static_cast<uint64_t>(m.home.headed_goals) + m.away.headed_goals;
         sum_subs += static_cast<uint64_t>(m.home.substitutions_used) + m.away.substitutions_used;
+        sum_stop_h1 += m.stoppage_ticks_half1;
+        sum_stop_h2 += m.stoppage_ticks_half2;
 
         for (std::size_t r = 0; r < 6u; ++r) {
             sum_role_shots[r] += static_cast<uint64_t>(m.home.role_stats[r].shots) + m.away.role_stats[r].shots;
@@ -246,6 +250,8 @@ BatchAggregate compute_aggregate(const std::vector<MatchStats>& stats, double wa
     agg.headed_shots_per_match = static_cast<double>(sum_headed_shots) / n;
     agg.headed_goals_per_match = static_cast<double>(sum_headed_goals) / n;
     agg.subs_per_match = static_cast<double>(sum_subs) / n;
+    agg.stoppage_min_h1 = (static_cast<double>(sum_stop_h1) / n) / 1200.0;
+    agg.stoppage_min_h2 = (static_cast<double>(sum_stop_h2) / n) / 1200.0;
 
     for (std::size_t r = 0; r < 6u; ++r) {
         agg.role_shots_per_match[r] = static_cast<double>(sum_role_shots[r]) / n;
@@ -314,7 +320,7 @@ BatchResult run_headless_batch(const BatchConfig& config) {
             const auto t0 = std::chrono::steady_clock::now();
             sim.initialize_match(state, seed, home_form, away_form, config.home_rating, config.away_rating);
             out_stats.reset(state, seed, config.home_rating, config.away_rating);
-            sim.simulate_headless(state, out_stats, Pitch::TICKS_FULL_TIME);
+            sim.simulate_headless(state, out_stats, Pitch::TICKS_SAFETY_CAP);
             const auto t1 = std::chrono::steady_clock::now();
 
             out_stats.seed = seed;
@@ -361,7 +367,7 @@ bool write_batch_csv(const std::string& path, const BatchResult& result) {
         << "poss_sequences,seq_passes_cmp,stop_ticks,"
         << "phase_in_poss_pct,phase_out_poss_pct,phase_att_trans_pct,phase_def_trans_pct,"
         << "fouls,yellow_cards,red_cards,offsides,penalties,penalties_scored,free_kicks,"
-        << "aerial_duels,headed_shots,headed_goals,substitutions\n";
+        << "aerial_duels,headed_shots,headed_goals,substitutions,stoppage_ticks_h1,stoppage_ticks_h2\n";
 
     out << std::fixed << std::setprecision(2);
     for (std::size_t i = 0; i < result.match_stats.size(); ++i) {
@@ -448,7 +454,9 @@ bool write_batch_csv(const std::string& path, const BatchResult& result) {
             << (m.home.aerial_duels_won + m.away.aerial_duels_won) << ','
             << (m.home.headed_shots + m.away.headed_shots) << ','
             << (m.home.headed_goals + m.away.headed_goals) << ','
-            << (m.home.substitutions_used + m.away.substitutions_used) << '\n';
+            << (m.home.substitutions_used + m.away.substitutions_used) << ','
+            << m.stoppage_ticks_half1 << ','
+            << m.stoppage_ticks_half2 << '\n';
     }
 
     return out.good();
@@ -635,7 +643,11 @@ void print_batch_summary(const BatchConfig& config, const BatchResult& result) {
                   << " (" << std::setprecision(1) << pen_pct << "%)"
                   << std::setprecision(2)
                   << " | Aerial=" << agg.aerial_duels_per_match
-                  << " | Subs=" << agg.subs_per_match << "\n";
+                  << " (HdS=" << agg.headed_shots_per_match
+                  << " HdG=" << agg.headed_goals_per_match << ")"
+                  << " | Subs=" << agg.subs_per_match
+                  << " | Stop=" << std::setprecision(2) << agg.stoppage_min_h1
+                  << "/" << agg.stoppage_min_h2 << "m\n";
     }
     static constexpr std::array<const char*, 6> ROLE_NAMES = {
         "GK", "CB", "FB", "MID", "WNG", "FWD"

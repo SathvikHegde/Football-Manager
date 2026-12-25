@@ -347,17 +347,18 @@ func set_floodlight_power(power: float, evening_look: bool) -> void:
 		else:
 			skybox_glass_mat.emission_energy_multiplier = 0.18
 
-func update_scoreboard(score_home: int, score_away: int, tick: int, half_num: int, play_state_id: int) -> void:
+func update_scoreboard(score_home: int, score_away: int, tick: int, half_num: int, play_state_id: int, clock_override: String = "") -> void:
 	if not scoreboard_vp:
 		return
 	var total_sec := int(float(maxi(0, tick)) * 0.05)
+	var clock_str := clock_override if not clock_override.is_empty() else ("%02d:%02d" % [total_sec / 60, total_sec % 60])
 	var half_tag := "1ST" if half_num == 1 else "2ND"
 	if play_state_id == 6:
 		half_tag = "HT"
 	elif play_state_id == 7:
 		half_tag = "FT"
 	var goal_on := (play_state_id == 5)
-	var key := "%d|%d|%d|%s|%d" % [score_home, score_away, total_sec, half_tag, 1 if goal_on else 0]
+	var key := "%d|%d|%s|%s|%d" % [score_home, score_away, clock_str, half_tag, 1 if goal_on else 0]
 	if key == sb_last_key:
 		return
 	sb_last_key = key
@@ -366,7 +367,7 @@ func update_scoreboard(score_home: int, score_away: int, tick: int, half_num: in
 	if sb_score_label:
 		sb_score_label.text = sb_last_score_text
 	if sb_clock_label:
-		sb_clock_label.text = "%02d:%02d" % [total_sec / 60, total_sec % 60]
+		sb_clock_label.text = clock_str
 	if sb_half_label:
 		sb_half_label.text = half_tag
 	if sb_goal_banner:

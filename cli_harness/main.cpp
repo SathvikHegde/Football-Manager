@@ -64,7 +64,7 @@ int run_single_match(uint64_t seed) {
     const auto start = std::chrono::steady_clock::now();
     sim.initialize_match(state, seed, fm::FormationId::F_442, fm::FormationId::F_433, 12, 12);
     stats.reset(state, seed, 12, 12);
-    sim.simulate_headless(state, stats, fm::Pitch::TICKS_FULL_TIME);
+    sim.simulate_headless(state, stats, fm::Pitch::TICKS_SAFETY_CAP);
     const auto end = std::chrono::steady_clock::now();
     const double elapsed_ms = std::chrono::duration<double, std::milli>(end - start).count();
 

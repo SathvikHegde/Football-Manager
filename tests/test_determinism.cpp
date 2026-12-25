@@ -69,13 +69,15 @@ TEST_CASE("Stage 3 DoD - Full Match Bit-Identical Determinism Across 108000 Fram
     sim1.initialize_match(state1, 0xDEADBEEFULL, fm::FormationId::F_442, fm::FormationId::F_433);
     sim2.initialize_match(state2, 0xDEADBEEFULL, fm::FormationId::F_442, fm::FormationId::F_433);
 
-    sim1.simulate_match(state1, rec1, cp1, fm::Pitch::TICKS_FULL_TIME);
-    sim2.simulate_match(state2, rec2, cp2, fm::Pitch::TICKS_FULL_TIME);
+    sim1.simulate_match(state1, rec1, cp1, fm::Pitch::TICKS_SAFETY_CAP);
+    sim2.simulate_match(state2, rec2, cp2, fm::Pitch::TICKS_SAFETY_CAP);
 
-    REQUIRE(rec1.frame_count() == fm::Pitch::TICKS_FULL_TIME);
-    REQUIRE(rec2.frame_count() == fm::Pitch::TICKS_FULL_TIME);
-    REQUIRE(cp1.count() == 90);
-    REQUIRE(cp2.count() == 90);
+    REQUIRE(rec1.frame_count() >= fm::Pitch::TICKS_FULL_TIME);
+    REQUIRE(rec1.frame_count() <= fm::Pitch::TICKS_SAFETY_CAP);
+    REQUIRE(rec1.frame_count() == rec2.frame_count());
+    REQUIRE(state1.play_state == fm::PlayState::FullTime);
+    REQUIRE(cp1.count() >= 90);
+    REQUIRE(cp1.count() == cp2.count());
     REQUIRE(state1 == state2);
     REQUIRE(rec1.events().size() == rec2.events().size());
 
@@ -196,5 +198,5 @@ TEST_CASE("Phase R3 - Cross-OS FNV-1a Match Recording Hash (2400 Ticks, 0xDEADBE
 
     std::cout << "  [Cross-OS FNV-1a Hash] 2400 ticks (0xDEADBEEF): 0x"
               << std::hex << std::setw(16) << std::setfill('0') << hash << std::dec << "\n";
-    REQUIRE(hash == 0x58a678bd2b2cf965ULL);
+    REQUIRE(hash == 0x3688ee8f6114fd45ULL);
 }

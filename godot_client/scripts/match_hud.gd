@@ -43,7 +43,9 @@ const MAJOR_EVENT_TYPES := {
 	24: true, # YellowCard
 	25: true, # RedCard
 	26: true, # PenaltyAwarded
-	27: true  # FreeKick
+	27: true, # FreeKick
+	28: true, # AerialDuel
+	29: true  # Substitution
 }
 
 func _ready() -> void:
@@ -90,7 +92,7 @@ func update_hud(tick: int, hud_state: Dictionary) -> void:
 		score_label.text = "HOME (%s)  %d - %d  (%s) AWAY" % [home_form, score_home, score_away, away_form]
 
 	if clock_label:
-		clock_label.text = _format_clock(tick)
+		clock_label.text = str(hud_state.get("clock_text", _format_clock(tick)))
 
 	if half_label:
 		if play_state_id == 7:
@@ -185,6 +187,10 @@ func update_hud(tick: int, hud_state: Dictionary) -> void:
 				color_hex = "#ff9100"
 			elif etype == 27: # FreeKick
 				color_hex = "#81a1c1"
+			elif etype == 28: # AerialDuel
+				color_hex = "#9be0ff"
+			elif etype == 29: # Substitution
+				color_hex = "#5ef2b6"
 			visible_major_lines.append("[color=%s][%s] %s[/color]" % [color_hex, ts, msg])
 			log_dirty = true
 

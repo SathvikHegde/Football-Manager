@@ -12,10 +12,11 @@ TEST_CASE("Stage 2 DoD - Full 90-Minute Match (108000 Ticks) Without Deadlocks o
     fm::MatchRecording recording;
 
     sim.initialize_match(state, 12345ULL, fm::FormationId::F_442, fm::FormationId::F_433);
-    sim.simulate_match(state, recording, fm::Pitch::TICKS_FULL_TIME);
+    sim.simulate_match(state, recording, fm::Pitch::TICKS_SAFETY_CAP);
 
-    REQUIRE(recording.frame_count() == fm::Pitch::TICKS_FULL_TIME);
-    REQUIRE(state.tick == fm::Pitch::TICKS_FULL_TIME);
+    REQUIRE(recording.frame_count() >= fm::Pitch::TICKS_FULL_TIME);
+    REQUIRE(recording.frame_count() <= fm::Pitch::TICKS_SAFETY_CAP);
+    REQUIRE(state.tick == recording.frame_count());
     REQUIRE(state.half == 2);
     REQUIRE(state.play_state == fm::PlayState::FullTime);
 
@@ -118,9 +119,10 @@ TEST_CASE("Stage 2 DoD - Multi-Seed Match Stability & Tactical Formation Variety
         fm::MatchRecording recording;
 
         sim.initialize_match(state, seeds[idx], home_forms[idx], away_forms[idx]);
-        sim.simulate_match(state, recording, fm::Pitch::TICKS_FULL_TIME);
+        sim.simulate_match(state, recording, fm::Pitch::TICKS_SAFETY_CAP);
 
-        REQUIRE(recording.frame_count() == fm::Pitch::TICKS_FULL_TIME);
+        REQUIRE(recording.frame_count() >= fm::Pitch::TICKS_FULL_TIME);
+        REQUIRE(recording.frame_count() <= fm::Pitch::TICKS_SAFETY_CAP);
         REQUIRE(state.play_state == fm::PlayState::FullTime);
         REQUIRE(std::isfinite(state.ball.position.x));
         REQUIRE(std::isfinite(state.ball.position.y));

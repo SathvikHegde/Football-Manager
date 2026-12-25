@@ -112,11 +112,14 @@ TEST_CASE("Stage 3 DoD - Checkpoint Interval & Identical Minute-60 Rollback Byte
     fm::CheckpointManager checkpoints;
 
     sim.initialize_match(state, 0xDEADBEEFULL, fm::FormationId::F_442, fm::FormationId::F_433);
-    sim.simulate_match(state, recording, checkpoints, fm::Pitch::TICKS_FULL_TIME);
+    sim.simulate_match(state, recording, checkpoints, fm::Pitch::TICKS_SAFETY_CAP);
 
-    // Verify 90 checkpoints captured (every 1,200 ticks: 0, 1200, ..., 106800) within budget
-    REQUIRE(recording.frame_count() == fm::Pitch::TICKS_FULL_TIME);
-    REQUIRE(checkpoints.count() == 90);
+    const std::size_t total_frames = recording.frame_count();
+    const std::size_t expected_cps = checkpoints.count();
+    // Verify >= 90 checkpoints captured (every 1,200 ticks: 0, 1200, ...) within budget
+    REQUIRE(total_frames >= fm::Pitch::TICKS_FULL_TIME);
+    REQUIRE(total_frames <= fm::Pitch::TICKS_SAFETY_CAP);
+    REQUIRE(expected_cps >= 90);
     REQUIRE(checkpoints.has_checkpoint_at(0));
     REQUIRE(checkpoints.has_checkpoint_at(MINUTE_60_TICK));
     REQUIRE(checkpoints.has_checkpoint_at(106800));
@@ -130,11 +133,11 @@ TEST_CASE("Stage 3 DoD - Checkpoint Interval & Identical Minute-60 Rollback Byte
     // Pause at minute 60, apply IDENTICAL tactical config (Home: 4-4-2, line 0.5, press 0.5), and resimulate
     const bool ok = sim.rollback_and_resimulate(
         state, recording, checkpoints, MINUTE_60_TICK,
-        0, fm::FormationId::F_442, 0.5f, 0.5f, fm::Pitch::TICKS_FULL_TIME);
+        0, fm::FormationId::F_442, 0.5f, 0.5f, fm::Pitch::TICKS_SAFETY_CAP);
 
     REQUIRE(ok);
-    REQUIRE(recording.frame_count() == fm::Pitch::TICKS_FULL_TIME);
-    REQUIRE(checkpoints.count() == 90);
+    REQUIRE(recording.frame_count() == total_frames);
+    REQUIRE(checkpoints.count() == expected_cps);
     REQUIRE(state == baseline_state);
     REQUIRE(recording.events().size() == baseline_rec.events().size());
 
@@ -142,8 +145,8 @@ TEST_CASE("Stage 3 DoD - Checkpoint Interval & Identical Minute-60 Rollback Byte
         REQUIRE(recording.events()[e] == baseline_rec.events()[e]);
     }
 
-    REQUIRE(frames_byte_identical(recording, baseline_rec, 0, fm::Pitch::TICKS_FULL_TIME));
-    for (std::size_t t = 0; t < fm::Pitch::TICKS_FULL_TIME; ++t) {
+    REQUIRE(frames_byte_identical(recording, baseline_rec, 0, total_frames));
+    for (std::size_t t = 0; t < total_frames; ++t) {
         REQUIRE(recording.get_frame_meta(t) == baseline_rec.get_frame_meta(t));
     }
 }
@@ -159,26 +162,27 @@ TEST_CASE("Stage 3 DoD - Mutated Minute-60 Tactics (Low Block -> High Press) Div
     // Start Home in a deep low block (5-3-2, defensive_line=0.15, pressing=0.15)
     sim.initialize_match(state, 0xDEADBEEFULL, fm::FormationId::F_532, fm::FormationId::F_433);
     fm::apply_tactical_change(state, 0, fm::FormationId::F_532, 0.15f, 0.15f);
-    sim.simulate_match(state, recording, checkpoints, fm::Pitch::TICKS_FULL_TIME);
+    sim.simulate_match(state, recording, checkpoints, fm::Pitch::TICKS_SAFETY_CAP);
 
-    REQUIRE(recording.frame_count() == fm::Pitch::TICKS_FULL_TIME);
+    REQUIRE(recording.frame_count() >= fm::Pitch::TICKS_FULL_TIME);
     const fm::MatchRecording low_block_rec = recording;
 
     // Pause at minute 60, switch Home to high press 4-3-3 (defensive_line=0.90, pressing=0.95), resimulate
     const bool ok = sim.rollback_and_resimulate(
         state, recording, checkpoints, MINUTE_60_TICK,
-        0, fm::FormationId::F_433, 0.90f, 0.95f, fm::Pitch::TICKS_FULL_TIME);
+        0, fm::FormationId::F_433, 0.90f, 0.95f, fm::Pitch::TICKS_SAFETY_CAP);
 
     REQUIRE(ok);
-    REQUIRE(recording.frame_count() == fm::Pitch::TICKS_FULL_TIME);
-    REQUIRE(checkpoints.count() == 90);
+    REQUIRE(recording.frame_count() >= fm::Pitch::TICKS_FULL_TIME);
+    REQUIRE(checkpoints.count() >= 90);
 
     // Pre-minute-60 frames [0 .. 71999] must remain 100% byte-identical
     REQUIRE(frames_byte_identical(recording, low_block_rec, 0, MINUTE_60_TICK));
 
-    // Post-minute-60 frames [72000 .. 107999] must diverge meaningfully
+    // Post-minute-60 frames must diverge meaningfully
+    const std::size_t cmp_end = std::min(recording.frame_count(), low_block_rec.frame_count());
     const std::size_t divergent = count_divergent_frames(
-        recording, low_block_rec, MINUTE_60_TICK, fm::Pitch::TICKS_FULL_TIME);
+        recording, low_block_rec, MINUTE_60_TICK, cmp_end);
     REQUIRE(divergent > 30000);
 
     // Verify tactical metadata & TacticalChange event at minute 60
@@ -412,5 +416,41 @@ TEST_CASE("Stage 5B - Team-Symmetric Off-Ball Loose-Ball Tie-Breaking", "[rollba
     REQUIRE(state_away.players[17].current_action == fm::ActionType::Intercept);
     REQUIRE(state_home.players[7].current_action != fm::ActionType::Intercept);
     REQUIRE(state_away.players[18].current_action != fm::ActionType::Intercept);
+}
+
+TEST_CASE("Stage 5D - Rollback Across Halftime & Stoppage Time Is Byte-Identical", "[rollback]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    fm::MatchRecording rec;
+    fm::CheckpointManager cp;
+
+    sim.initialize_match(state, 0x5D5D5DULL, fm::FormationId::F_442, fm::FormationId::F_433);
+    sim.simulate_match(state, rec, cp, fm::Pitch::TICKS_SAFETY_CAP);
+
+    const std::size_t total_frames = rec.frame_count();
+    REQUIRE(total_frames > fm::Pitch::TICKS_FULL_TIME);
+    REQUIRE(state.half1_end_tick > fm::Pitch::TICKS_PER_HALF);
+    REQUIRE(state.play_state == fm::PlayState::FullTime);
+
+    const fm::MatchRecording baseline_rec = rec;
+    const fm::MatchState baseline_state = state;
+
+    // 1. Roll back right before HalfTime (inside 1H stoppage) and resimulate across HT + 2H + 2H stoppage
+    const uint32_t pre_ht_tick = state.half1_end_tick - 200u;
+    REQUIRE(sim.rollback_and_resimulate(
+        state, rec, cp, pre_ht_tick, nullptr, nullptr, fm::Pitch::TICKS_SAFETY_CAP));
+    REQUIRE(rec.frame_count() == total_frames);
+    REQUIRE(state == baseline_state);
+    REQUIRE(frames_byte_identical(rec, baseline_rec, 0, total_frames));
+
+    // 2. Roll back inside 2H stoppage time (> 108000) and resimulate to FullTime
+    const uint32_t in_h2_stoppage = fm::Pitch::TICKS_FULL_TIME + 1200u;
+    if (in_h2_stoppage < static_cast<uint32_t>(total_frames)) {
+        REQUIRE(sim.rollback_and_resimulate(
+            state, rec, cp, in_h2_stoppage, nullptr, nullptr, fm::Pitch::TICKS_SAFETY_CAP));
+        REQUIRE(rec.frame_count() == total_frames);
+        REQUIRE(state == baseline_state);
+        REQUIRE(frames_byte_identical(rec, baseline_rec, 0, total_frames));
+    }
 }
 

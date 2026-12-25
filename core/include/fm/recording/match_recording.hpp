@@ -24,14 +24,17 @@ struct FrameMeta {
     uint8_t home_tempo_pct{50};
     uint8_t away_direct_pct{50};
     uint8_t away_tempo_pct{50};
+    uint8_t stoppage_added_min{0};
 
     [[nodiscard]] constexpr bool operator==(const FrameMeta& o) const = default;
 };
 
 /// Stores per-tick snapshots, metadata, and match events.
-/// Frame indexing convention: frame index `idx` (0 .. TICKS_FULL_TIME - 1)
+/// Frame indexing convention: frame index `idx` (0 .. frame_count() - 1)
 /// represents the state at the end of `state.tick == idx + 1`
 /// (i.e. `FrameSnapshot::data[0] == static_cast<float>(idx + 1)`).
+/// With dynamic stoppage time (Stage 5D), `frame_count()` lies in
+/// [TICKS_FULL_TIME, TICKS_SAFETY_CAP] for a full match.
 class MatchRecording {
 public:
     MatchRecording() = default;

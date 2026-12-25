@@ -225,6 +225,7 @@ void resolve_woodwork_collision(MatchState& state, std::vector<MatchEvent>& even
     events.push_back(wood_evt);
 
     state.shot_active = false;
+    state.shot_is_header = false;
     state.penalty_in_flight = false;
     state.open_play_pass_active = false;
 }
@@ -295,6 +296,32 @@ void MatchSimulator::initialize_match(MatchState& state,
         p.stamina_pct = 1.0f;
         p.attrs = make_role_attributes(p.role, team_rating);
     }
+
+    // Stage 5D: Deterministic 7-player bench per team matching club rating
+    static constexpr std::array<RoleId, 7> BENCH_ROLES = {
+        RoleId::Goalkeeper, RoleId::CenterBack, RoleId::FullBack,
+        RoleId::Midfielder, RoleId::Midfielder, RoleId::Winger, RoleId::Forward
+    };
+    for (uint8_t t = 0; t < 2; ++t) {
+        const uint8_t team_rating = (t == 0) ? clamped_home : clamped_away;
+        state.subs[t] = TeamSubState{};
+        for (std::size_t b = 0; b < 7; ++b) {
+            auto& bp = state.subs[t].bench[b];
+            bp.player_id = static_cast<uint32_t>(200 + t * 7 + b);
+            bp.role = BENCH_ROLES[b];
+            bp.attrs = make_role_attributes(bp.role, team_rating);
+            bp.used = false;
+        }
+    }
+    state.half1_end_tick = Pitch::TICKS_PER_HALF;
+    state.half2_end_tick = Pitch::TICKS_FULL_TIME;
+    state.stoppage_accum_half1 = 400u; // 20s baseline natural time-wasting/stops in 1H
+    state.stoppage_accum_half2 = 900u; // 45s baseline natural time-wasting/stops in 2H
+    state.half1_stoppage_locked = false;
+    state.half2_stoppage_locked = false;
+    state.ht_subs_done = false;
+    state.stoppage_added_min_half1 = 0u;
+    state.stoppage_added_min_half2 = 0u;
 
     MatchRules::setup_kickoff(state, 0);
 }
@@ -708,6 +735,7 @@ void MatchSimulator::step_tick(MatchState& state) {
             state.ball.last_touch_team = static_cast<int8_t>(def.team_id);
             state.ball.claim_lock_ticks = 2;
             state.shot_active = false;
+            state.shot_is_header = false;
             state.open_play_pass_active = false;
             state.pass_target_slot = -1;
             state.possession_change_tick = state.tick;
@@ -731,6 +759,7 @@ void MatchSimulator::step_tick(MatchState& state) {
         }
         if (state.ball.velocity.length_sq() < 1.5f) {
             state.shot_active = false;
+            state.shot_is_header = false;
             state.penalty_in_flight = false;
         }
     }
@@ -860,6 +889,7 @@ void MatchSimulator::step_tick(MatchState& state) {
                 state.ball.last_touch_slot = o;
                 state.ball.last_touch_team = static_cast<int8_t>(def.team_id);
                 state.shot_active = false;
+                state.shot_is_header = false;
                 state.penalty_in_flight = false;
                 state.open_play_pass_active = false;
                 state.pass_target_slot = -1;
@@ -921,6 +951,117 @@ void MatchSimulator::step_tick(MatchState& state) {
                 MatchRules::call_offside(state, static_cast<uint8_t>(a), recent_events_);
                 return;
             }
+        }
+    }
+
+    // Stage 5D: Aerial Duel & Header Contest Band (1.65m - 2.65m, §5.2 ceiling <= 2.75m)
+    if (state.ball.owner_slot == -1 && !state.shot_active && !state.penalty_in_flight &&
+        state.ball.claim_lock_ticks == 0 &&
+        std::max(state.ball.prev_position.z, state.ball.position.z) >= 1.65f &&
+        std::min(state.ball.prev_position.z, state.ball.position.z) <= 2.65f) {
+        constexpr float AERIAL_CONTACT_RADIUS_M = 1.35f;
+        constexpr float AERIAL_GK_CONTACT_RADIUS_M = 1.50f;
+        constexpr float AERIAL_CONTEST_RADIUS_M = 3.15f; // Nearby challenger jumps into aerial duel
+
+        const Vec2 b2{state.ball.position.x, state.ball.position.y};
+        int8_t primary_slot = -1;
+        float best_contact_d2 = 1e9f;
+        Vec2 contact_pt = b2;
+        const float z_lo = std::min(state.ball.prev_position.z, state.ball.position.z);
+        const float z_hi = std::max(state.ball.prev_position.z, state.ball.position.z);
+
+        for (std::size_t i = 0; i < 22; ++i) {
+            const auto& p = state.players[i];
+            if (p.sent_off || p.action_cooldown_ticks > 0) continue;
+
+            const auto seg = closest_point_on_ball_segment(state.ball, p.position);
+            const bool is_gk_box = (i == state.gk_slot(p.team_id)) &&
+                                   Pitch::is_in_own_penalty_area(seg.closest_pt, p.team_id, state.half);
+            const float pos_dec = 0.5f * (p.attrs.norm(p.attrs.positioning) + p.attrs.norm(p.attrs.decisions));
+            const float max_reach_z = is_gk_box ? 2.65f : (2.30f + 0.35f * pos_dec);
+            const bool z_hit = (seg.z_at_closest >= 1.65f && seg.z_at_closest <= max_reach_z) ||
+                               (z_lo <= max_reach_z && z_hi >= 1.65f && seg.dist_sq <= (1.0f * 1.0f));
+            if (!z_hit) continue;
+
+            const float reach_r = is_gk_box ? AERIAL_GK_CONTACT_RADIUS_M : AERIAL_CONTACT_RADIUS_M;
+            if (seg.dist_sq <= reach_r * reach_r && seg.dist_sq < best_contact_d2) {
+                best_contact_d2 = seg.dist_sq;
+                primary_slot = static_cast<int8_t>(i);
+                contact_pt = seg.closest_pt;
+            }
+        }
+
+        if (primary_slot >= 0) {
+            const uint8_t primary_team = state.players[static_cast<std::size_t>(primary_slot)].team_id;
+            const int8_t opp_start = (primary_team == 0) ? 11 : 0;
+            int8_t challenger_slot = -1;
+            float best_opp_d2 = AERIAL_CONTEST_RADIUS_M * AERIAL_CONTEST_RADIUS_M;
+
+            for (int8_t o = opp_start; o < opp_start + 11; ++o) {
+                const auto& opp = state.players[static_cast<std::size_t>(o)];
+                if (opp.sent_off || opp.action_cooldown_ticks > 0) continue;
+                const bool opp_gk_box = (static_cast<uint8_t>(o) == state.gk_slot(opp.team_id)) &&
+                                        Pitch::is_in_own_penalty_area(contact_pt, opp.team_id, state.half);
+                const float max_d2 = opp_gk_box
+                    ? ((AERIAL_CONTEST_RADIUS_M + 0.25f) * (AERIAL_CONTEST_RADIUS_M + 0.25f))
+                    : (AERIAL_CONTEST_RADIUS_M * AERIAL_CONTEST_RADIUS_M);
+                const float d2 = (opp.position - contact_pt).length_sq();
+                if (d2 <= max_d2 && d2 < best_opp_d2) {
+                    best_opp_d2 = d2;
+                    challenger_slot = o;
+                }
+            }
+
+            auto score_aerial = [&](int8_t slot) -> float {
+                const auto& p = state.players[static_cast<std::size_t>(slot)];
+                const bool is_gk_box = (static_cast<uint8_t>(slot) == state.gk_slot(p.team_id)) &&
+                                       Pitch::is_in_own_penalty_area(contact_pt, p.team_id, state.half);
+                const float pos_dec = 0.5f * (p.attrs.norm(p.attrs.positioning) + p.attrs.norm(p.attrs.decisions));
+                float role_bonus = 0.0f;
+                if (is_gk_box) role_bonus = 0.34f;
+                else if (p.role == RoleId::CenterBack) role_bonus = 0.18f;
+                else if (p.role == RoleId::Forward) role_bonus = 0.14f;
+                else if (p.role == RoleId::FullBack) role_bonus = 0.06f;
+                else if (p.role == RoleId::Midfielder) role_bonus = 0.04f;
+                const Vec2 to_ball = contact_pt - p.position;
+                const float tb_len = to_ball.length();
+                const float approach = (tb_len > 0.05f)
+                    ? std::clamp(p.velocity.dot(to_ball * (1.0f / tb_len)), 0.0f, 4.0f)
+                    : 0.0f;
+                return 0.35f + 0.50f * pos_dec + role_bonus + approach * 0.055f
+                     + state.rng.next_gaussian(0.0f, 0.22f);
+            };
+
+            const bool contested = (challenger_slot >= 0);
+            int8_t winner = primary_slot;
+            int8_t loser = -1;
+            if (contested) {
+                const float s_primary = score_aerial(primary_slot);
+                const float s_opp = score_aerial(challenger_slot);
+                if (s_opp > s_primary) {
+                    winner = challenger_slot;
+                    loser = primary_slot;
+                } else {
+                    winner = primary_slot;
+                    loser = challenger_slot;
+                }
+            }
+
+            const uint8_t winner_team = state.players[static_cast<std::size_t>(winner)].team_id;
+            if (state.offside_snapshot.active &&
+                static_cast<int8_t>(winner_team) == state.offside_snapshot.attacking_team &&
+                state.offside_snapshot.flagged[static_cast<std::size_t>(winner)]) {
+                MatchRules::call_offside(state, static_cast<uint8_t>(winner), recent_events_);
+                return;
+            }
+            if (contested && loser >= 0) {
+                auto& lp = state.players[static_cast<std::size_t>(loser)];
+                lp.action_cooldown_ticks = 6;
+                lp.velocity = lp.velocity * 0.45f;
+            }
+            AI::execute_header(state, static_cast<uint8_t>(winner), contested, loser, recent_events_);
+            sync_ball_to_carrier(state);
+            return;
         }
     }
 
@@ -1033,6 +1174,7 @@ void MatchSimulator::step_tick(MatchState& state) {
             state.ball.position.z = 0.0f;
             state.ball.prev_position = state.ball.position;
             state.shot_active = false;
+            state.shot_is_header = false;
             state.open_play_pass_active = false;
             state.pass_target_slot = -1;
             state.stuck_ball_ticks = 0;
@@ -1212,7 +1354,7 @@ bool MatchSimulator::rollback_to_tick(MatchState& state,
                                       MatchRecording& recording,
                                       CheckpointManager& checkpoints,
                                       uint32_t target_tick) {
-    const uint32_t clamped_tick = std::min(target_tick, Pitch::TICKS_FULL_TIME);
+    const uint32_t clamped_tick = std::min(target_tick, Pitch::TICKS_SAFETY_CAP);
     const MatchState* cp = checkpoints.get_nearest_checkpoint(clamped_tick);
     if (!cp) {
         return false;

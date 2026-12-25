@@ -24,6 +24,18 @@ public:
                            bool from_behind,
                            float rel_speed,
                            std::vector<MatchEvent>& events);
+
+    // Stage 5D: Stoppage time & substitutions helpers
+    static void add_stoppage_ticks(MatchState& state, uint32_t ticks) noexcept;
+    static bool perform_substitution(MatchState& state,
+                                     uint8_t team_id,
+                                     uint8_t outgoing_slot,
+                                     uint8_t bench_index,
+                                     bool is_halftime,
+                                     std::vector<MatchEvent>& events);
+    static void evaluate_substitutions(MatchState& state,
+                                       bool is_halftime,
+                                       std::vector<MatchEvent>& events);
 };
 
 } // namespace fm

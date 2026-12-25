@@ -139,6 +139,15 @@ constexpr float FORWARD_RUN_DIRECT_AFFINITY_SPAN = 0.14f;
 constexpr float FORWARD_RUN_DEPTH_BASE_M = 7.5f;
 constexpr float FORWARD_RUN_DEPTH_DIRECT_SPAN_M = 7.5f;
 
+// Stage 5D: Wing crossing & box-runner evaluation constants
+constexpr float CROSS_ZONE_ATT_X_M = 36.0f;         // Level with opponent penalty box flank
+constexpr float CROSS_ZONE_MIN_ABS_Y_M = 17.5f;     // Wide flank channels outside penalty box width
+constexpr float CROSS_ZONE_MAX_ATT_X_M = 50.5f;
+constexpr float CROSS_RUNNER_MIN_ATT_X_M = 38.5f;   // Deep inside opponent penalty area
+constexpr float CROSS_RUNNER_MAX_ABS_Y_M = 10.5f;
+constexpr float CROSS_SCORE_BONUS = 0.00f;
+constexpr float CROSS_WIDE_DRIBBLE_DAMP = 1.00f;
+
 constexpr float TWO_PI = 6.28318530718f;
 
 float point_to_segment_distance(const Vec2& p, const Vec2& a, const Vec2& b) {
@@ -265,6 +274,11 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
         const float second_last_opp_att_x = MatchRules::second_last_opponent_att_x(state, team_id);
         const float offside_line_att = std::max(0.0f, std::max(player.position.x * attack_dir, second_last_opp_att_x));
         const float passer_offside_awareness = 0.5f * (player.attrs.norm(player.attrs.vision) + player.attrs.norm(player.attrs.decisions));
+        const bool in_cross_zone = !is_gk &&
+                                   (player.position.x * attack_dir >= CROSS_ZONE_ATT_X_M) &&
+                                   (player.position.x * attack_dir <= CROSS_ZONE_MAX_ATT_X_M) &&
+                                   (fm::math::fabs(player.position.y) >= CROSS_ZONE_MIN_ABS_Y_M);
+        bool found_box_cross = false;
 
         for (int8_t j = mate_start; j < mate_start + 11; ++j) {
             if (j == static_cast<int8_t>(player_index)) continue;
@@ -272,6 +286,11 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
             if (mate.sent_off) continue;
             const float dist = (mate.position - player.position).length();
             if (dist < PASS_MIN_DIST_M || dist > vision_max_dist) continue;
+
+            const bool is_cross_option = in_cross_zone &&
+                                         mate.role != RoleId::Goalkeeper &&
+                                         (mate.position.x * attack_dir >= CROSS_RUNNER_MIN_ATT_X_M) &&
+                                         (fm::math::fabs(mate.position.y) <= CROSS_RUNNER_MAX_ABS_Y_M);
 
             float min_lane_dist = 1e9f;
             const Vec2 pass_vec = mate.position - player.position;
@@ -290,13 +309,19 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
             const float recv_space_dist = nearest_opponent_distance(state, team_id, mate.position);
             const float needed_lane = PASS_NEEDED_LANE_BASE_M + dist * PASS_NEEDED_LANE_DIST_SLOPE * risk_tol_scale;
             const float needed_recv = PASS_NEEDED_RECV_BASE_M + dist * PASS_NEEDED_RECV_DIST_SLOPE * risk_tol_scale;
-            const float lane_clear = std::clamp((min_lane_dist - needed_lane) / 4.0f, 0.0f, 1.0f);
-            const float recv_space = std::clamp((recv_space_dist - needed_recv) / 4.8f, 0.0f, 1.0f);
+            const float lane_clear = is_cross_option
+                ? std::clamp(0.42f + (min_lane_dist - 1.5f) / 6.0f, 0.25f, 0.82f)
+                : std::clamp((min_lane_dist - needed_lane) / 4.0f, 0.0f, 1.0f);
+            const float recv_space = is_cross_option
+                ? std::clamp((recv_space_dist - 0.8f) / 6.0f, 0.18f, 0.90f)
+                : std::clamp((recv_space_dist - needed_recv) / 4.8f, 0.0f, 1.0f);
             const float s_openness = PASS_LANE_WEIGHT * lane_clear + PASS_RECV_WEIGHT * recv_space;
 
             const float dx = (mate.position.x - player.position.x) * attack_dir;
             const float s_progression = std::clamp((dx + 10.0f) / 34.0f, 0.0f, 1.0f);
-            const float s_distance = std::clamp(1.0f - fm::math::fabs(dist - ideal_pass_dist) / 20.0f, 0.0f, 1.0f);
+            const float s_distance = is_cross_option
+                ? std::clamp(1.0f - fm::math::fabs(dist - ideal_pass_dist) / 24.0f, 0.25f, 1.0f)
+                : std::clamp(1.0f - fm::math::fabs(dist - ideal_pass_dist) / 20.0f, 0.0f, 1.0f);
 
             const float pass_skill = 0.5f * (player.attrs.norm(player.attrs.passing) + player.attrs.norm(player.attrs.vision));
             const float prog_weight = PASS_PROG_BASE
@@ -309,14 +334,20 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
                              + s_progression * prog_weight
                              + s_distance * PASS_DIST_WEIGHT
                              + buildup_pass_bias;
-            if (min_lane_dist < needed_lane + 0.40f) {
-                pass_score *= risky_lane_mult;
-            }
-            if (recv_space_dist < needed_recv + 0.35f) {
-                pass_score *= PASS_CROWDED_RECV_MULT;
+            if (is_cross_option) {
+                found_box_cross = true;
+                const float cross_role_bonus = (player.role == RoleId::Winger || player.role == RoleId::FullBack) ? 0.02f : 0.0f;
+                pass_score += CROSS_SCORE_BONUS + cross_role_bonus;
+            } else {
+                if (min_lane_dist < needed_lane + 0.40f) {
+                    pass_score *= risky_lane_mult;
+                }
+                if (recv_space_dist < needed_recv + 0.35f) {
+                    pass_score *= PASS_CROWDED_RECV_MULT;
+                }
             }
             // Low directness favors patient sideways/back recycling; high directness pushes vertical balls
-            if (nearest_opp_dist > 4.0f && dx < 2.0f && player.position.x * attack_dir < PASS_BUILDUP_ATT_X_M) {
+            if (!is_cross_option && nearest_opp_dist > 4.0f && dx < 2.0f && player.position.x * attack_dir < PASS_BUILDUP_ATT_X_M) {
                 const float recycle_mult = PASS_BACKWARD_SHORT_MULT + (PASS_BACKWARD_DIRECT_MULT - PASS_BACKWARD_SHORT_MULT) * directness;
                 pass_score *= recycle_mult;
             }
@@ -324,9 +355,10 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
             if (nearest_opp_dist > PASS_UNPRESSED_BUILDUP_OPP_DIST_M && player.position.x * attack_dir < PASS_BUILDUP_ATT_X_M) {
                 pass_score *= PASS_UNPRESSED_BUILDUP_DAMP;
             }
-            // Slight penalty for passing right next to touchlines/endlines
-            if (fm::math::fabs(mate.position.y) > Pitch::HALF_WIDTH - PASS_SIDELINE_MARGIN_Y_M ||
-                fm::math::fabs(mate.position.x) > Pitch::HALF_LENGTH - PASS_ENDLINE_MARGIN_X_M) {
+            // Slight penalty for passing right next to touchlines/endlines (skip for box-bound crosses)
+            if (!is_cross_option &&
+                (fm::math::fabs(mate.position.y) > Pitch::HALF_WIDTH - PASS_SIDELINE_MARGIN_Y_M ||
+                 fm::math::fabs(mate.position.x) > Pitch::HALF_LENGTH - PASS_ENDLINE_MARGIN_X_M)) {
                 pass_score *= PASS_BOUNDARY_MULT;
             }
 
@@ -430,6 +462,9 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
                 best_dribble_score *= DRIBBLE_BOX_DEEP_MULT;
             } else if (player.position.x * attack_dir >= DRIBBLE_BOX_EDGE_X_M) {
                 best_dribble_score *= DRIBBLE_BOX_EDGE_MULT;
+            }
+            if (found_box_cross) {
+                best_dribble_score *= CROSS_WIDE_DRIBBLE_DAMP;
             }
             best_dribble_score = std::max(0.05f, best_dribble_score - DRIBBLE_DIRECT_PENALTY * direct_delta);
         } else {

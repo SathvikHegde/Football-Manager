@@ -282,9 +282,9 @@ func toggle_intro_flyover_enabled() -> bool:
 	set_intro_flyover_enabled(next, true)
 	return next
 
-func update_scoreboard(score_home: int, score_away: int, tick: int, half_num: int, play_state_id: int) -> void:
+func update_scoreboard(score_home: int, score_away: int, tick: int, half_num: int, play_state_id: int, clock_override: String = "") -> void:
 	if stadium and stadium.has_method("update_scoreboard"):
-		stadium.update_scoreboard(score_home, score_away, tick, half_num, play_state_id)
+		stadium.update_scoreboard(score_home, score_away, tick, half_num, play_state_id, clock_override)
 
 func set_quality_preset(preset: int, persist: bool = true) -> int:
 	if not graphics_settings:
@@ -397,7 +397,8 @@ func update_frame_data(
 	p_ball_speed: float = 0.0,
 	p_velocities: Array[Vector3] = [],
 	p_is_replay_pass: bool = false,
-	p_sent_off: Array[bool] = []
+	p_sent_off: Array[bool] = [],
+	p_total_frames: int = 0
 ) -> void:
 	last_playback_speed = p_playback_speed
 	last_is_playing = p_is_playing
@@ -528,7 +529,8 @@ func update_frame_data(
 			p_discontinuous,
 			p_ball_teleported,
 			active_cam,
-			cam_look
+			cam_look,
+			p_total_frames
 		)
 		fx_manager.update_cold_breath(
 			dt,
@@ -544,7 +546,7 @@ func update_frame_data(
 		stadium.update_dynamic_props(dt, ball_3d, p_discontinuous)
 
 	if officials:
-		officials.update_officials(dt, p_tick, ball_3d, pos_3d_list, p_play_state, p_playback_speed, p_is_playing, p_discontinuous)
+		officials.update_officials(dt, p_tick, ball_3d, pos_3d_list, p_play_state, p_playback_speed, p_is_playing, p_discontinuous, p_total_frames)
 
 	if animation_director:
 		animation_director.process_tick(

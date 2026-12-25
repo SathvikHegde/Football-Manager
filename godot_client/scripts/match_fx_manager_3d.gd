@@ -761,8 +761,8 @@ func is_rooster_tail_active() -> bool:
 func get_breath_active_count() -> int:
 	return breath_active_count
 
-func update_match_progress(tick: int) -> void:
-	var prog := clampf(float(tick) / 108000.0, 0.0, 1.0)
+func update_match_progress(tick: int, p_total_frames: int = 0) -> void:
+	var prog := clampf(float(tick) / float(p_total_frames), 0.0, 1.0) if p_total_frames > 0 else 0.0
 	if absf(prog - last_match_progress) >= 0.002 or last_match_progress < 0.0:
 		last_match_progress = prog
 		RenderingServer.global_shader_parameter_set("match_progress", prog)
@@ -786,9 +786,10 @@ func update_ball_and_rain(
 	p_discontinuous: bool,
 	p_ball_teleported: bool,
 	p_camera: Camera3D,
-	p_cam_look: Vector3
+	p_cam_look: Vector3,
+	p_total_frames: int = 0
 ) -> void:
-	update_match_progress(p_tick)
+	update_match_progress(p_tick, p_total_frames)
 	last_playback_speed = p_playback_speed
 	_sync_rain_emitting()
 
