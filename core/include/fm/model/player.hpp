@@ -24,6 +24,7 @@ struct PlayerAgent {
     float stamina_pct{1.0f};         // 1.0 (fully rested) -> 0.0 (exhausted)
     ActionType current_action{ActionType::Idle};
     uint16_t action_cooldown_ticks{0};
+    uint16_t tackle_cooldown_ticks{0};
     Vec2 move_target{0.0f, 0.0f};
     PlayerAttributes attrs{};
 

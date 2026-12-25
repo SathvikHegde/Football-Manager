@@ -73,6 +73,94 @@ GoalArrivalPreview predict_goal_plane_arrival(const BallState& initial_ball, flo
 
 } // namespace
 
+float compute_shot_xg(const MatchState& state,
+                      uint8_t shooter_slot,
+                      const Vec2& shot_origin,
+                      bool is_header,
+                      bool is_penalty) {
+    if (is_penalty) {
+        return 0.76f;
+    }
+    if (shooter_slot >= state.players.size()) {
+        return 0.01f;
+    }
+
+    const auto& shooter = state.players[shooter_slot];
+    const uint8_t team_id = shooter.team_id;
+    const float goal_x = Pitch::target_goal_x(team_id, state.half);
+    const Vec2 goal_center{goal_x, 0.0f};
+    const float dist_to_goal = (goal_center - shot_origin).length();
+
+    // Visible goal angle subtended between the two goalposts via atan2(|v1 x v2|, v1 . v2)
+    const Vec2 v1 = Vec2{goal_x, -Pitch::HALF_GOAL_WIDTH} - shot_origin;
+    const Vec2 v2 = Vec2{goal_x, Pitch::HALF_GOAL_WIDTH} - shot_origin;
+    const float cross_mag = fm::math::fabs(v1.x * v2.y - v1.y * v2.x);
+    const float dot_val = v1.x * v2.x + v1.y * v2.y;
+    const float goal_angle = fm::math::atan2(cross_mag, dot_val);
+
+    // Outfield defender lane density inside shooting cone and immediate shooting pressure
+    const int8_t opp_start = (team_id == 0) ? 11 : 0;
+    const uint8_t opp_gk_slot = static_cast<uint8_t>(opp_start);
+    const Vec2 shot_vec = goal_center - shot_origin;
+    const float shot_len_sq = std::max(shot_vec.length_sq(), 1e-4f);
+    const float shot_len = std::max(dist_to_goal, 0.01f);
+    const Vec2 shot_dir = shot_vec * (1.0f / shot_len);
+
+    int blockers_in_cone = 0;
+    float min_opp_dist = 1e9f;
+    for (int8_t o = opp_start; o < opp_start + 11; ++o) {
+        if (o == static_cast<int8_t>(opp_gk_slot)) continue;
+        const Vec2& opp_pos = state.players[static_cast<std::size_t>(o)].position;
+        const Vec2 rel = opp_pos - shot_origin;
+        const float d = rel.length();
+        if (d < min_opp_dist) min_opp_dist = d;
+
+        const float along = rel.dot(shot_vec) / shot_len_sq;
+        if (along <= 0.02f || along >= 0.99f) continue;
+
+        const float perp = fm::math::fabs(rel.x * shot_dir.y - rel.y * shot_dir.x);
+        const float cone_half_w = Pitch::HALF_GOAL_WIDTH * along + 0.35f;
+        if (perp <= cone_half_w) {
+            blockers_in_cone++;
+        }
+    }
+    blockers_in_cone = std::min(blockers_in_cone, 4);
+
+    float pressure = 0.0f;
+    if (min_opp_dist <= 2.5f) {
+        pressure = 1.0f;
+    } else if (min_opp_dist < 6.0f) {
+        pressure = (6.0f - min_opp_dist) / 3.5f;
+    }
+
+    // Goalkeeper position offset: open-goal bonus when GK is off the shot ray or far from the goal line
+    const Vec2& gk_pos = state.players[opp_gk_slot].position;
+    const Vec2 gk_rel = gk_pos - shot_origin;
+    const float gk_along = gk_rel.dot(shot_vec) / shot_len_sq;
+    const float gk_perp = fm::math::fabs(gk_rel.x * shot_dir.y - gk_rel.y * shot_dir.x);
+    const float gk_goal_dist = (gk_pos - goal_center).length();
+
+    float gk_open_factor = 0.0f;
+    if (gk_along <= 0.0f || gk_along > 1.08f) {
+        gk_open_factor = 1.0f;
+    } else {
+        const float ray_offset = std::clamp((gk_perp - 0.65f) / 2.20f, 0.0f, 1.0f);
+        const float line_offset = std::clamp((gk_goal_dist - 6.0f) / 5.50f, 0.0f, 1.0f);
+        gk_open_factor = std::max(ray_offset, line_offset);
+    }
+
+    const float logit = -3.32f
+                      + 2.65f * goal_angle
+                      - 0.075f * dist_to_goal
+                      - 0.45f * static_cast<float>(blockers_in_cone)
+                      - 0.32f * pressure
+                      + 1.65f * gk_open_factor
+                      + (is_header ? -0.55f : 0.0f);
+
+    const float xg = 1.0f / (1.0f + fm::math::exp(-logit));
+    return std::clamp(xg, 0.01f, 0.95f);
+}
+
 void execute_action(MatchState& state, uint8_t player_index) {
     std::vector<MatchEvent> unused;
     execute_action(state, player_index, unused);
@@ -233,8 +321,7 @@ void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEv
         player.facing_rad = fm::math::atan2(exec_dir.y, exec_dir.x);
         player.action_cooldown_ticks = 6;
 
-        const float dist_goal_norm = std::clamp(1.0f - (aim_2d - ball_2d).length() / 32.0f, 0.02f, 0.65f);
-        const float xg_est = dist_goal_norm * (0.5f + 0.5f * attr_norm);
+        const float xg_est = compute_shot_xg(state, player_index, ball_2d, false, false);
 
         MatchEvent shot_evt{};
         shot_evt.tick = state.tick;

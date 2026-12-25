@@ -5,6 +5,7 @@
 #include "fm/engine/ball_physics.hpp"
 #include "fm/engine/player_kinematics.hpp"
 #include "fm/engine/match_simulator.hpp"
+#include "fm/ai/execution.hpp"
 #include "fm/recording/match_recording.hpp"
 #include <cmath>
 
@@ -362,5 +363,222 @@ TEST_CASE("Phase R3 - Magnus Spin Physics Curves Airborne Ball", "[physics]") {
     REQUIRE(std::abs(straight.position.y) < 1e-5f);
     REQUIRE(curved.position.y > 0.15f);
     REQUIRE(curved.spin_rad_s.z < 25.0f);
+}
+
+TEST_CASE("Stage 5A - Loose-Ball Block or Parry Never Emits PassIntercepted", "[physics]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    sim.initialize_match(state, 515ULL);
+    state.play_state = fm::PlayState::OpenPlay;
+
+    for (std::size_t i = 0; i < 22; ++i) {
+        state.players[i].position = fm::Vec2{(i < 11) ? -40.0f : 40.0f, 28.0f};
+        state.players[i].move_target = state.players[i].position;
+        state.players[i].action_cooldown_ticks = 0;
+    }
+
+    // Away midfielder claims a loose ball last touched by Home (open_play_pass_active == false)
+    state.players[17].position = fm::Vec2{0.0f, 0.0f};
+    state.players[17].move_target = fm::Vec2{0.0f, 0.0f};
+    state.ball.owner_slot = -1;
+    state.ball.last_touch_slot = 9;
+    state.ball.last_touch_team = 0;
+    state.ball.claim_lock_ticks = 0;
+    state.open_play_pass_active = false;
+    state.shot_active = false;
+    state.ball.position = fm::Vec3{-0.2f, 0.0f, 0.1f};
+    state.ball.prev_position = state.ball.position;
+    state.ball.velocity = fm::Vec3{4.0f, 0.0f, 0.0f};
+
+    sim.step_tick(state);
+
+    REQUIRE(state.ball.owner_slot == 17);
+    REQUIRE(sim.tick_diagnostics().loose_recoveries_away == 1);
+    for (const auto& evt : sim.recent_events()) {
+        REQUIRE(evt.type != fm::EventType::PassIntercepted);
+    }
+}
+
+TEST_CASE("Stage 5A - Defender Shot Block Takes Precedence Over GK Save", "[physics]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    sim.initialize_match(state, 516ULL);
+    state.half = 1;
+    state.play_state = fm::PlayState::OpenPlay;
+
+    for (std::size_t i = 0; i < 22; ++i) {
+        state.players[i].position = fm::Vec2{0.0f, -26.0f};
+        state.players[i].move_target = state.players[i].position;
+        state.players[i].action_cooldown_ticks = 0;
+    }
+
+    // Away GK centered on goal line and Away CB directly in front of shot line inside 6-yard box
+    state.players[11].position = fm::Vec2{51.2f, 0.0f};
+    state.players[11].move_target = state.players[11].position;
+    state.players[13].position = fm::Vec2{50.0f, 0.0f};
+    state.players[13].move_target = state.players[13].position;
+    state.players[13].attrs.tackling = 16;
+
+    state.ball.owner_slot = -1;
+    state.ball.last_touch_slot = 9;
+    state.ball.last_touch_team = 0;
+    state.ball.position = fm::Vec3{49.4f, 0.0f, 0.8f};
+    state.ball.prev_position = state.ball.position;
+    state.ball.velocity = fm::Vec3{25.0f, 0.0f, 0.0f};
+    state.shot_active = true;
+    state.shot_shooter_slot = 9;
+    state.shot_fired_tick = state.tick;
+    state.shot_origin = fm::Vec2{46.0f, 0.0f};
+    state.shot_gk_start_pos = state.players[11].position;
+    state.shot_target_pos = fm::Vec3{52.5f, 0.0f, 0.8f};
+    state.shot_initial_speed = 25.0f;
+
+    sim.step_tick(state);
+
+    bool found_block = false;
+    bool found_save = false;
+    for (const auto& evt : sim.recent_events()) {
+        if (evt.type == fm::EventType::ShotBlocked && evt.primary_slot == 13) found_block = true;
+        if (evt.type == fm::EventType::Save) found_save = true;
+    }
+    REQUIRE(found_block);
+    REQUIRE_FALSE(found_save);
+    REQUIRE_FALSE(state.shot_active);
+}
+
+TEST_CASE("Stage 5A - Tackle Intent Gate, Cooldown & Approach Angle Realism", "[physics]") {
+    auto setup_duel = [](fm::MatchState& state, uint64_t seed, fm::ActionType def_action,
+                         float def_x, float def_facing, float carrier_facing) {
+        fm::MatchSimulator sim;
+        sim.initialize_match(state, seed);
+        state.play_state = fm::PlayState::OpenPlay;
+        // Delay cadence tick so step_tick uses our explicit defender action intent
+        state.tick = 1;
+        for (std::size_t i = 0; i < 22; ++i) {
+            state.players[i].position = fm::Vec2{(i < 11) ? -35.0f : 35.0f, 25.0f};
+            state.players[i].move_target = state.players[i].position;
+            state.players[i].action_cooldown_ticks = 0;
+            state.players[i].tackle_cooldown_ticks = 0;
+            state.players[i].velocity = fm::Vec2{0.0f, 0.0f};
+        }
+        state.players[9].position = fm::Vec2{0.0f, 0.0f};
+        state.players[9].move_target = state.players[9].position;
+        state.players[9].facing_rad = carrier_facing;
+        state.players[9].current_action = fm::ActionType::Dribble;
+        state.players[9].action_target_pos = fm::Vec2{0.0f, 0.0f};
+        state.players[9].attrs.dribbling = 12;
+
+        state.players[13].position = fm::Vec2{def_x, 0.0f};
+        state.players[13].move_target = state.players[13].position;
+        state.players[13].facing_rad = def_facing;
+        state.players[13].current_action = def_action;
+        state.players[13].attrs.tackling = 12;
+
+        state.ball.owner_slot = 9;
+        state.ball.last_touch_slot = 9;
+        state.ball.last_touch_team = 0;
+        state.ball.position = fm::Vec3{0.55f, 0.0f, 0.0f};
+    };
+
+    // 1. Passive contact (defender in Move, not Tackle) never triggers a tackle roll
+    {
+        fm::MatchSimulator sim;
+        fm::MatchState state{};
+        setup_duel(state, 1001ULL, fm::ActionType::Move, 0.8f, 3.14159265f, 0.0f);
+        sim.step_tick(state);
+        REQUIRE(sim.tick_diagnostics().tackle_attempts_away == 0);
+        REQUIRE(state.ball.owner_slot == 9);
+    }
+
+    // 2. Compare front-on vs trailing tackle from behind across 400 deterministic seeds
+    int front_wins = 0;
+    int behind_wins = 0;
+    bool saw_miss_recovery = false;
+
+    for (uint64_t s = 1; s <= 400; ++s) {
+        {
+            fm::MatchSimulator sim;
+            fm::MatchState state{};
+            setup_duel(state, 2000ULL + s, fm::ActionType::Tackle, 0.8f, 3.14159265f, 0.0f);
+            // Force slot 13 off cadence tick ((tick+13)%4 != 0; tick becomes 2 -> 15%4=3)
+            state.tick = 1;
+            sim.step_tick(state);
+            REQUIRE(sim.tick_diagnostics().tackle_attempts_away == 1);
+            REQUIRE(state.players[13].tackle_cooldown_ticks > 0);
+            bool won = false;
+            for (const auto& evt : sim.recent_events()) {
+                if (evt.type == fm::EventType::TackleWon) won = true;
+            }
+            if (won) {
+                front_wins++;
+            } else {
+                REQUIRE(state.players[13].action_cooldown_ticks <= 6);
+                REQUIRE(state.players[13].current_action != fm::ActionType::Idle);
+                saw_miss_recovery = true;
+            }
+        }
+        {
+            fm::MatchSimulator sim;
+            fm::MatchState state{};
+            setup_duel(state, 2000ULL + s, fm::ActionType::Tackle, -0.8f, 0.0f, 0.0f);
+            state.tick = 1;
+            sim.step_tick(state);
+            REQUIRE(sim.tick_diagnostics().tackle_attempts_away == 1);
+            for (const auto& evt : sim.recent_events()) {
+                if (evt.type == fm::EventType::TackleWon) behind_wins++;
+            }
+        }
+    }
+
+    REQUIRE(saw_miss_recovery);
+    REQUIRE(front_wins > behind_wins + 40);
+}
+
+TEST_CASE("Stage 5A - Magnus Curl Sign Symmetry Across Both Halves", "[physics]") {
+    for (uint8_t half : {uint8_t{1}, uint8_t{2}}) {
+        const float attack_dir = fm::Pitch::attack_direction(0, half);
+        const float goal_x = fm::Pitch::target_goal_x(0, half);
+        const float shot_x = goal_x - attack_dir * 20.0f;
+
+        for (float gk_y : {0.5f, -0.5f}) {
+            // gk_y > 0 aims toward -corner (-Y); gk_y < 0 aims toward +corner (+Y)
+            const float expected_sign = (gk_y >= 0.0f) ? -1.0f : 1.0f;
+
+            fm::MatchState state{};
+            state.half = half;
+            state.play_state = fm::PlayState::OpenPlay;
+            state.rng = fm::RngState(9001ULL + half);
+            state.players[9].slot_index = 9;
+            state.players[9].team_id = 0;
+            state.players[9].role = fm::RoleId::Forward;
+            state.players[9].current_action = fm::ActionType::Shoot;
+            state.players[9].position = fm::Vec2{shot_x, 0.0f};
+            state.players[9].attrs.shooting = 16;
+            state.players[11].slot_index = 11;
+            state.players[11].team_id = 1;
+            state.players[11].role = fm::RoleId::Goalkeeper;
+            state.players[11].position = fm::Vec2{goal_x - attack_dir * 1.5f, gk_y};
+            state.ball.owner_slot = 9;
+            state.ball.position = fm::Vec3{shot_x, 0.0f, 0.2f};
+
+            std::vector<fm::MatchEvent> events;
+            fm::AI::execute_action(state, 9, events);
+
+            REQUIRE(state.ball.owner_slot == -1);
+            REQUIRE(state.ball.spin_rad_s.z * attack_dir * expected_sign > 0.0f);
+
+            // Compare airborne curved flight vs identical zero-spin control shot
+            fm::BallState curved = state.ball;
+            curved.position.z = 0.8f;
+            fm::BallState straight = curved;
+            straight.spin_rad_s = fm::Vec3{0.0f, 0.0f, 0.0f};
+            for (int step = 0; step < 12; ++step) {
+                fm::BallPhysics::step(curved, fm::Pitch::DT);
+                fm::BallPhysics::step(straight, fm::Pitch::DT);
+            }
+            const float lateral_curl = curved.position.y - straight.position.y;
+            REQUIRE(lateral_curl * expected_sign > 0.03f);
+        }
+    }
 }
 

@@ -12,6 +12,13 @@ namespace fm {
 
 class MatchSimulator {
 public:
+    struct TickDiagnostics {
+        uint8_t tackle_attempts_home{0};
+        uint8_t tackle_attempts_away{0};
+        uint8_t loose_recoveries_home{0};
+        uint8_t loose_recoveries_away{0};
+    };
+
     MatchSimulator() = default;
 
     void reset(uint64_t seed = 12345);
@@ -66,10 +73,12 @@ public:
     void run_sandbox_demo(MatchState& state, MatchRecording& recording, uint32_t ticks = 1000);
 
     [[nodiscard]] const std::vector<MatchEvent>& recent_events() const { return recent_events_; }
+    [[nodiscard]] const TickDiagnostics& tick_diagnostics() const noexcept { return tick_diag_; }
     void clear_events() { recent_events_.clear(); }
 
 private:
     std::vector<MatchEvent> recent_events_{};
+    TickDiagnostics tick_diag_{};
 };
 
 } // namespace fm

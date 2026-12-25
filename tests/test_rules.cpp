@@ -6,6 +6,7 @@
 #include "fm/engine/pitch.hpp"
 #include "fm/ai/tactical_anchors.hpp"
 #include "fm/ai/goalkeeper_ai.hpp"
+#include "fm/ai/execution.hpp"
 #include <cmath>
 
 TEST_CASE("Player Attributes Normalization Range", "[rules]") {
@@ -328,4 +329,55 @@ TEST_CASE("Phase R3 - Kickoff Taker Role & Set-Piece Teammate Proximity", "[rule
     const float opp_dist_corner = (state.players[12].move_target - state.restart_spot).length();
     REQUIRE(mate_dist_corner < 9.15f);
     REQUIRE(opp_dist_corner >= 9.15f);
+}
+
+TEST_CASE("Stage 5A - Physical xG Model Geometry, Blockers, GK & Penalty", "[rules]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    sim.initialize_match(state, 520ULL);
+    state.half = 1;
+    state.play_state = fm::PlayState::OpenPlay;
+
+    // Park defenders/attackers out of the shot triangle initially
+    for (std::size_t i = 0; i < 22; ++i) {
+        state.players[i].position = fm::Vec2{-25.0f, -25.0f};
+    }
+    // Centered Away GK near goal line (+52.5, 0)
+    state.players[11].position = fm::Vec2{51.0f, 0.0f};
+
+    const float xg_6yd = fm::AI::compute_shot_xg(state, 9, fm::Vec2{47.5f, 0.0f});
+    const float xg_pen_spot = fm::AI::compute_shot_xg(state, 9, fm::Vec2{41.5f, 0.0f});
+    const float xg_box_edge = fm::AI::compute_shot_xg(state, 9, fm::Vec2{34.5f, 0.0f});
+    const float xg_long = fm::AI::compute_shot_xg(state, 9, fm::Vec2{24.5f, 0.0f});
+    const float xg_narrow = fm::AI::compute_shot_xg(state, 9, fm::Vec2{49.5f, 12.0f});
+    const float xg_header = fm::AI::compute_shot_xg(state, 9, fm::Vec2{47.5f, 0.0f}, true, false);
+    const float xg_penalty = fm::AI::compute_shot_xg(state, 9, fm::Vec2{41.5f, 0.0f}, false, true);
+
+    REQUIRE(xg_6yd > xg_pen_spot);
+    REQUIRE(xg_pen_spot > xg_box_edge);
+    REQUIRE(xg_box_edge > xg_long);
+    REQUIRE(xg_narrow < xg_pen_spot);
+    REQUIRE(xg_header < xg_6yd);
+    REQUIRE(std::abs(xg_penalty - 0.76f) < 0.001f);
+
+    // Blockers inside shooting cone reduce xG
+    state.players[12].position = fm::Vec2{46.0f, 0.4f};
+    state.players[13].position = fm::Vec2{48.0f, -0.5f};
+    const float xg_blocked = fm::AI::compute_shot_xg(state, 9, fm::Vec2{41.5f, 0.0f});
+    REQUIRE(xg_blocked < xg_pen_spot);
+
+    // Open goal (GK far off the ray) increases xG sharply
+    state.players[12].position = fm::Vec2{-25.0f, -25.0f};
+    state.players[13].position = fm::Vec2{-25.0f, -25.0f};
+    state.players[11].position = fm::Vec2{51.0f, 8.0f};
+    const float xg_open_goal = fm::AI::compute_shot_xg(state, 9, fm::Vec2{41.5f, 0.0f});
+    REQUIRE(xg_open_goal > xg_pen_spot + 0.15f);
+
+    // Mirror symmetry across Half 1 and Half 2
+    state.players[11].position = fm::Vec2{51.0f, 0.0f};
+    const float xg_h1 = fm::AI::compute_shot_xg(state, 9, fm::Vec2{40.0f, 4.0f});
+    state.half = 2;
+    state.players[11].position = fm::Vec2{-51.0f, 0.0f};
+    const float xg_h2 = fm::AI::compute_shot_xg(state, 9, fm::Vec2{-40.0f, -4.0f});
+    REQUIRE(std::abs(xg_h1 - xg_h2) < 1e-5f);
 }

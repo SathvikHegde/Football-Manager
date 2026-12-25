@@ -1,5 +1,6 @@
 #include "fm/ai/tactical_anchors.hpp"
 #include "fm/engine/pitch.hpp"
+#include "fm/math/det_math.hpp"
 #include <algorithm>
 #include <cmath>
 

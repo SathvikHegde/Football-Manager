@@ -56,6 +56,45 @@ BatchAggregate compute_aggregate(const std::vector<MatchStats>& stats, double wa
     double sum_xg = 0.0;
     double sum_match_ms = 0.0;
 
+    uint64_t sum_six_yard = 0;
+    uint64_t sum_pen_area = 0;
+    uint64_t sum_outside_box = 0;
+    double sum_shot_dist = 0.0;
+
+    uint64_t sum_goals_open = 0;
+    uint64_t sum_goals_corner = 0;
+    uint64_t sum_goals_fk = 0;
+    uint64_t sum_goals_pen = 0;
+    uint64_t sum_own_goals = 0;
+
+    uint64_t sum_loose_rec = 0;
+    uint64_t sum_tackle_att = 0;
+    uint64_t sum_oop_loss = 0;
+
+    uint64_t sum_poss_seq = 0;
+    uint64_t sum_seq_passes = 0;
+    uint64_t sum_stop_ticks = 0;
+    std::array<uint64_t, 4> sum_phase_ticks{};
+
+    uint64_t sum_fouls = 0;
+    uint64_t sum_yellows = 0;
+    uint64_t sum_reds = 0;
+    uint64_t sum_offsides = 0;
+    uint64_t sum_pens = 0;
+    uint64_t sum_pens_scored = 0;
+    uint64_t sum_fks = 0;
+    uint64_t sum_aerials = 0;
+    uint64_t sum_headed_shots = 0;
+    uint64_t sum_headed_goals = 0;
+    uint64_t sum_subs = 0;
+
+    std::array<uint64_t, 6> sum_role_shots{};
+    std::array<uint64_t, 6> sum_role_goals{};
+    std::array<uint64_t, 6> sum_role_pass_att{};
+    std::array<uint64_t, 6> sum_role_pass_cmp{};
+    std::array<uint64_t, 6> sum_role_tackles{};
+    std::array<uint64_t, 6> sum_role_ints{};
+
     for (const auto& m : stats) {
         if (m.home.goals > m.away.goals) agg.home_wins++;
         else if (m.away.goals > m.home.goals) agg.away_wins++;
@@ -83,6 +122,49 @@ BatchAggregate compute_aggregate(const std::vector<MatchStats>& stats, double wa
         sum_away_poss += m.away.possession_ticks;
         sum_xg += static_cast<double>(m.home.xg_total) + static_cast<double>(m.away.xg_total);
         sum_match_ms += m.elapsed_ms;
+
+        sum_six_yard += static_cast<uint64_t>(m.home.shots_six_yard) + m.away.shots_six_yard;
+        sum_pen_area += static_cast<uint64_t>(m.home.shots_pen_area) + m.away.shots_pen_area;
+        sum_outside_box += static_cast<uint64_t>(m.home.shots_outside_box) + m.away.shots_outside_box;
+        sum_shot_dist += static_cast<double>(m.home.shot_distance_sum) + static_cast<double>(m.away.shot_distance_sum);
+
+        sum_goals_open += static_cast<uint64_t>(m.home.goals_open_play) + m.away.goals_open_play;
+        sum_goals_corner += static_cast<uint64_t>(m.home.goals_corner) + m.away.goals_corner;
+        sum_goals_fk += static_cast<uint64_t>(m.home.goals_free_kick) + m.away.goals_free_kick;
+        sum_goals_pen += static_cast<uint64_t>(m.home.goals_penalty) + m.away.goals_penalty;
+        sum_own_goals += static_cast<uint64_t>(m.home.own_goals_conceded) + m.away.own_goals_conceded;
+
+        sum_loose_rec += static_cast<uint64_t>(m.home.loose_ball_recoveries) + m.away.loose_ball_recoveries;
+        sum_tackle_att += static_cast<uint64_t>(m.home.tackle_attempts) + m.away.tackle_attempts;
+        sum_oop_loss += static_cast<uint64_t>(m.home.out_of_play_losses) + m.away.out_of_play_losses;
+
+        sum_poss_seq += static_cast<uint64_t>(m.home.possession_sequences) + m.away.possession_sequences;
+        sum_seq_passes += static_cast<uint64_t>(m.home.sequence_passes_completed) + m.away.sequence_passes_completed;
+        sum_stop_ticks += m.stop_ticks;
+        for (std::size_t p = 0; p < 4u; ++p) {
+            sum_phase_ticks[p] += static_cast<uint64_t>(m.home.phase_ticks[p]) + m.away.phase_ticks[p];
+        }
+
+        sum_fouls += static_cast<uint64_t>(m.home.fouls_committed) + m.away.fouls_committed;
+        sum_yellows += static_cast<uint64_t>(m.home.yellow_cards) + m.away.yellow_cards;
+        sum_reds += static_cast<uint64_t>(m.home.red_cards) + m.away.red_cards;
+        sum_offsides += static_cast<uint64_t>(m.home.offsides) + m.away.offsides;
+        sum_pens += static_cast<uint64_t>(m.home.penalties_won) + m.away.penalties_won;
+        sum_pens_scored += static_cast<uint64_t>(m.home.penalties_scored) + m.away.penalties_scored;
+        sum_fks += static_cast<uint64_t>(m.home.free_kicks) + m.away.free_kicks;
+        sum_aerials += static_cast<uint64_t>(m.home.aerial_duels_won) + m.away.aerial_duels_won;
+        sum_headed_shots += static_cast<uint64_t>(m.home.headed_shots) + m.away.headed_shots;
+        sum_headed_goals += static_cast<uint64_t>(m.home.headed_goals) + m.away.headed_goals;
+        sum_subs += static_cast<uint64_t>(m.home.substitutions_used) + m.away.substitutions_used;
+
+        for (std::size_t r = 0; r < 6u; ++r) {
+            sum_role_shots[r] += static_cast<uint64_t>(m.home.role_stats[r].shots) + m.away.role_stats[r].shots;
+            sum_role_goals[r] += static_cast<uint64_t>(m.home.role_stats[r].goals) + m.away.role_stats[r].goals;
+            sum_role_pass_att[r] += static_cast<uint64_t>(m.home.role_stats[r].passes_attempted) + m.away.role_stats[r].passes_attempted;
+            sum_role_pass_cmp[r] += static_cast<uint64_t>(m.home.role_stats[r].passes_completed) + m.away.role_stats[r].passes_completed;
+            sum_role_tackles[r] += static_cast<uint64_t>(m.home.role_stats[r].tackles_won) + m.away.role_stats[r].tackles_won;
+            sum_role_ints[r] += static_cast<uint64_t>(m.home.role_stats[r].interceptions) + m.away.role_stats[r].interceptions;
+        }
     }
 
     const double n = static_cast<double>(stats.size());
@@ -125,6 +207,56 @@ BatchAggregate compute_aggregate(const std::vector<MatchStats>& stats, double wa
     agg.throw_ins_per_match = static_cast<double>(sum_throw_ins) / n;
     agg.goal_kicks_per_match = static_cast<double>(sum_goal_kicks) / n;
     agg.xg_per_match = sum_xg / n;
+
+    agg.xg_to_goals_ratio = (agg.goals_per_match > 1e-6) ? (agg.xg_per_match / agg.goals_per_match) : 0.0;
+    agg.shots_six_yard_per_match = static_cast<double>(sum_six_yard) / n;
+    agg.shots_pen_area_per_match = static_cast<double>(sum_pen_area) / n;
+    agg.shots_outside_box_per_match = static_cast<double>(sum_outside_box) / n;
+    agg.avg_shot_distance_m = (total_shots > 0) ? (sum_shot_dist / static_cast<double>(total_shots)) : 0.0;
+
+    agg.goals_open_play_per_match = static_cast<double>(sum_goals_open) / n;
+    agg.goals_corner_per_match = static_cast<double>(sum_goals_corner) / n;
+    agg.goals_free_kick_per_match = static_cast<double>(sum_goals_fk) / n;
+    agg.goals_penalty_per_match = static_cast<double>(sum_goals_pen) / n;
+    agg.own_goals_per_match = static_cast<double>(sum_own_goals) / n;
+
+    agg.loose_recoveries_per_match = static_cast<double>(sum_loose_rec) / n;
+    agg.tackle_attempts_per_match = static_cast<double>(sum_tackle_att) / n;
+    agg.out_of_play_losses_per_match = static_cast<double>(sum_oop_loss) / n;
+
+    agg.poss_sequences_per_match = static_cast<double>(sum_poss_seq) / n;
+    agg.passes_per_sequence = (sum_poss_seq > 0) ? (static_cast<double>(sum_seq_passes) / static_cast<double>(sum_poss_seq)) : 0.0;
+    agg.stop_ticks_per_match = static_cast<double>(sum_stop_ticks) / n;
+
+    const uint64_t total_phase_ticks = sum_phase_ticks[0] + sum_phase_ticks[1] + sum_phase_ticks[2] + sum_phase_ticks[3];
+    for (std::size_t p = 0; p < 4u; ++p) {
+        agg.phase_pct[p] = (total_phase_ticks > 0)
+            ? (100.0 * static_cast<double>(sum_phase_ticks[p]) / static_cast<double>(total_phase_ticks))
+            : 0.0;
+    }
+
+    agg.fouls_per_match = static_cast<double>(sum_fouls) / n;
+    agg.yellow_cards_per_match = static_cast<double>(sum_yellows) / n;
+    agg.red_cards_per_match = static_cast<double>(sum_reds) / n;
+    agg.offsides_per_match = static_cast<double>(sum_offsides) / n;
+    agg.penalties_per_match = static_cast<double>(sum_pens) / n;
+    agg.penalties_scored_per_match = static_cast<double>(sum_pens_scored) / n;
+    agg.free_kicks_per_match = static_cast<double>(sum_fks) / n;
+    agg.aerial_duels_per_match = static_cast<double>(sum_aerials) / n;
+    agg.headed_shots_per_match = static_cast<double>(sum_headed_shots) / n;
+    agg.headed_goals_per_match = static_cast<double>(sum_headed_goals) / n;
+    agg.subs_per_match = static_cast<double>(sum_subs) / n;
+
+    for (std::size_t r = 0; r < 6u; ++r) {
+        agg.role_shots_per_match[r] = static_cast<double>(sum_role_shots[r]) / n;
+        agg.role_goals_per_match[r] = static_cast<double>(sum_role_goals[r]) / n;
+        agg.role_passes_per_match[r] = static_cast<double>(sum_role_pass_att[r]) / n;
+        agg.role_pass_pct[r] = (sum_role_pass_att[r] > 0)
+            ? (100.0 * static_cast<double>(sum_role_pass_cmp[r]) / static_cast<double>(sum_role_pass_att[r]))
+            : 0.0;
+        agg.role_tackles_per_match[r] = static_cast<double>(sum_role_tackles[r]) / n;
+        agg.role_interceptions_per_match[r] = static_cast<double>(sum_role_ints[r]) / n;
+    }
 
     return agg;
 }
@@ -222,11 +354,31 @@ bool write_batch_csv(const std::string& path, const BatchResult& result) {
         << "pass_completion_pct,home_pass_pct,away_pass_pct,"
         << "home_interceptions,away_interceptions,home_tackles,away_tackles,"
         << "home_corners,away_corners,home_throw_ins,away_throw_ins,home_goal_kicks,away_goal_kicks,"
-        << "home_possession_pct,away_possession_pct,home_xg,away_xg,sim_ms\n";
+        << "home_possession_pct,away_possession_pct,home_xg,away_xg,sim_ms,"
+        << "shots_six_yard,shots_pen_area,shots_outside_box,avg_shot_dist_m,"
+        << "goals_open_play,goals_corner,goals_free_kick,goals_penalty,own_goals,"
+        << "loose_recoveries,tackle_attempts,out_of_play_losses,"
+        << "poss_sequences,seq_passes_cmp,stop_ticks,"
+        << "phase_in_poss_pct,phase_out_poss_pct,phase_att_trans_pct,phase_def_trans_pct,"
+        << "fouls,yellow_cards,red_cards,offsides,penalties,penalties_scored,free_kicks,"
+        << "aerial_duels,headed_shots,headed_goals,substitutions\n";
 
     out << std::fixed << std::setprecision(2);
     for (std::size_t i = 0; i < result.match_stats.size(); ++i) {
         const auto& m = result.match_stats[i];
+        const uint32_t m_shots = m.total_shots();
+        const double m_avg_dist = (m_shots > 0)
+            ? ((static_cast<double>(m.home.shot_distance_sum) + static_cast<double>(m.away.shot_distance_sum)) / static_cast<double>(m_shots))
+            : 0.0;
+        const uint64_t m_p0 = static_cast<uint64_t>(m.home.phase_ticks[0]) + m.away.phase_ticks[0];
+        const uint64_t m_p1 = static_cast<uint64_t>(m.home.phase_ticks[1]) + m.away.phase_ticks[1];
+        const uint64_t m_p2 = static_cast<uint64_t>(m.home.phase_ticks[2]) + m.away.phase_ticks[2];
+        const uint64_t m_p3 = static_cast<uint64_t>(m.home.phase_ticks[3]) + m.away.phase_ticks[3];
+        const uint64_t m_ptot = m_p0 + m_p1 + m_p2 + m_p3;
+        const auto mpct = [m_ptot](uint64_t v) -> double {
+            return (m_ptot > 0) ? (100.0 * static_cast<double>(v) / static_cast<double>(m_ptot)) : 0.0;
+        };
+
         out << i << ','
             << m.seed << ','
             << static_cast<int>(m.home_rating) << ','
@@ -266,7 +418,37 @@ bool write_batch_csv(const std::string& path, const BatchResult& result) {
             << m.away_possession_pct() << ','
             << m.home.xg_total << ','
             << m.away.xg_total << ','
-            << m.elapsed_ms << '\n';
+            << m.elapsed_ms << ','
+            << (m.home.shots_six_yard + m.away.shots_six_yard) << ','
+            << (m.home.shots_pen_area + m.away.shots_pen_area) << ','
+            << (m.home.shots_outside_box + m.away.shots_outside_box) << ','
+            << m_avg_dist << ','
+            << (m.home.goals_open_play + m.away.goals_open_play) << ','
+            << (m.home.goals_corner + m.away.goals_corner) << ','
+            << (m.home.goals_free_kick + m.away.goals_free_kick) << ','
+            << (m.home.goals_penalty + m.away.goals_penalty) << ','
+            << (m.home.own_goals_conceded + m.away.own_goals_conceded) << ','
+            << (m.home.loose_ball_recoveries + m.away.loose_ball_recoveries) << ','
+            << (m.home.tackle_attempts + m.away.tackle_attempts) << ','
+            << (m.home.out_of_play_losses + m.away.out_of_play_losses) << ','
+            << (m.home.possession_sequences + m.away.possession_sequences) << ','
+            << (m.home.sequence_passes_completed + m.away.sequence_passes_completed) << ','
+            << m.stop_ticks << ','
+            << mpct(m_p0) << ','
+            << mpct(m_p1) << ','
+            << mpct(m_p2) << ','
+            << mpct(m_p3) << ','
+            << (m.home.fouls_committed + m.away.fouls_committed) << ','
+            << (m.home.yellow_cards + m.away.yellow_cards) << ','
+            << (m.home.red_cards + m.away.red_cards) << ','
+            << (m.home.offsides + m.away.offsides) << ','
+            << (m.home.penalties_won + m.away.penalties_won) << ','
+            << (m.home.penalties_scored + m.away.penalties_scored) << ','
+            << (m.home.free_kicks + m.away.free_kicks) << ','
+            << (m.home.aerial_duels_won + m.away.aerial_duels_won) << ','
+            << (m.home.headed_shots + m.away.headed_shots) << ','
+            << (m.home.headed_goals + m.away.headed_goals) << ','
+            << (m.home.substitutions_used + m.away.substitutions_used) << '\n';
     }
 
     return out.good();
@@ -409,6 +591,63 @@ void print_batch_summary(const BatchConfig& config, const BatchResult& result) {
               << " | Corners: " << agg.corners_per_match
               << " | Throws: " << agg.throw_ins_per_match
               << " | GK: " << agg.goal_kicks_per_match << "\n";
+    std::cout << "------------------------------------------------------------------------\n";
+    std::cout << " [Secondary Diagnostics]\n";
+    std::cout << std::setprecision(2);
+    std::cout << " xG / Goals Ratio:  " << agg.xg_to_goals_ratio << "x"
+              << " | Avg Shot Dist: " << agg.avg_shot_distance_m << " m\n";
+    std::cout << std::setprecision(1);
+    std::cout << " Shot Zones (/m):   6-yd=" << agg.shots_six_yard_per_match
+              << " | PenArea=" << agg.shots_pen_area_per_match
+              << " | Outside=" << agg.shots_outside_box_per_match << "\n";
+    std::cout << std::setprecision(2);
+    std::cout << " Goal Types (/m):   Open=" << agg.goals_open_play_per_match
+              << " | Corner=" << agg.goals_corner_per_match
+              << " | FK=" << agg.goals_free_kick_per_match
+              << " | Pen=" << agg.goals_penalty_per_match
+              << " | OG=" << agg.own_goals_per_match << "\n";
+    std::cout << std::setprecision(1);
+    std::cout << " Turnovers (/m):    TrueInt=" << agg.interceptions_per_match
+              << " | LooseRec=" << agg.loose_recoveries_per_match
+              << " | TackAtt=" << agg.tackle_attempts_per_match
+              << " | TackWon=" << agg.tackles_per_match
+              << " | OutLoss=" << agg.out_of_play_losses_per_match << "\n";
+    std::cout << " Tempo & Phase:     Seqs=" << agg.poss_sequences_per_match
+              << " | Pass/Seq=" << std::setprecision(2) << agg.passes_per_sequence
+              << " | StopTicks=" << std::setprecision(0) << agg.stop_ticks_per_match
+              << " (" << std::setprecision(1)
+              << "In=" << agg.phase_pct[0] << "% "
+              << "Out=" << agg.phase_pct[1] << "% "
+              << "AT=" << agg.phase_pct[2] << "% "
+              << "DT=" << agg.phase_pct[3] << "%)\n";
+    if (agg.fouls_per_match > 0.0 || agg.offsides_per_match > 0.0 ||
+        agg.aerial_duels_per_match > 0.0 || agg.subs_per_match > 0.0) {
+        std::cout << std::setprecision(2);
+        std::cout << " Laws & Subs (/m):  Fouls=" << agg.fouls_per_match
+                  << " | YC=" << agg.yellow_cards_per_match
+                  << " | RC=" << agg.red_cards_per_match
+                  << " | Off=" << agg.offsides_per_match
+                  << " | Pen=" << agg.penalties_per_match
+                  << " (" << agg.penalties_scored_per_match << "g)"
+                  << " | Aerial=" << agg.aerial_duels_per_match
+                  << " | Subs=" << agg.subs_per_match << "\n";
+    }
+    static constexpr std::array<const char*, 6> ROLE_NAMES = {
+        "GK", "CB", "FB", "MID", "WNG", "FWD"
+    };
+    std::cout << " Role Summary (/m, combined both teams):\n";
+    for (std::size_t r = 0; r < 6u; ++r) {
+        std::cout << "   " << std::left << std::setw(4) << ROLE_NAMES[r]
+                  << std::right << std::setprecision(2)
+                  << " Shots=" << std::setw(5) << agg.role_shots_per_match[r]
+                  << " Goals=" << std::setw(4) << agg.role_goals_per_match[r]
+                  << std::setprecision(1)
+                  << " Pass=" << std::setw(5) << agg.role_passes_per_match[r]
+                  << " (" << std::setw(4) << agg.role_pass_pct[r] << "%)"
+                  << " Tack=" << std::setw(4) << agg.role_tackles_per_match[r]
+                  << " Int=" << std::setw(4) << agg.role_interceptions_per_match[r] << "\n";
+    }
+    std::cout << std::left;
     std::cout << "========================================================================\n";
 }
 

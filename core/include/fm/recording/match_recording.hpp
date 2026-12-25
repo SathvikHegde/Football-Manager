@@ -20,6 +20,10 @@ struct FrameMeta {
     uint8_t home_press_pct{50};
     uint8_t away_def_line_pct{50};
     uint8_t away_press_pct{50};
+    uint8_t home_direct_pct{50};
+    uint8_t home_tempo_pct{50};
+    uint8_t away_direct_pct{50};
+    uint8_t away_tempo_pct{50};
 
     [[nodiscard]] constexpr bool operator==(const FrameMeta& o) const = default;
 };

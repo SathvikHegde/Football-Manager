@@ -270,3 +270,48 @@ TEST_CASE("Phase R3 - Tactical Tempo Wiring Diverges Post-Minute-60 Simulation",
     REQUIRE(divergent > 5000);
 }
 
+TEST_CASE("Stage 5A - FrameMeta Stores Exact Passing Directness & Tempo Across Rollback", "[rollback]") {
+    constexpr uint32_t MINUTE_60_TICK = 60u * 60u * 20u; // 72,000 ticks
+
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    fm::MatchRecording rec;
+    fm::CheckpointManager cp;
+
+    sim.initialize_match(state, 0xDEADBEEFULL, fm::FormationId::F_442, fm::FormationId::F_433);
+    sim.simulate_match(state, rec, cp, fm::Pitch::TICKS_FULL_TIME);
+
+    REQUIRE(rec.get_frame_meta(100).home_direct_pct == 50);
+    REQUIRE(rec.get_frame_meta(100).home_tempo_pct == 50);
+    REQUIRE(rec.get_frame_meta(100).away_direct_pct == 50);
+    REQUIRE(rec.get_frame_meta(100).away_tempo_pct == 50);
+
+    fm::TacticalConfig home_cfg = fm::get_default_tactics(fm::FormationId::F_442);
+    home_cfg.passing_directness = 0.17f;
+    home_cfg.tempo = 0.83f;
+    fm::TacticalConfig away_cfg = fm::get_default_tactics(fm::FormationId::F_433);
+    away_cfg.passing_directness = 0.91f;
+    away_cfg.tempo = 0.24f;
+
+    REQUIRE(sim.rollback_and_resimulate(
+        state, rec, cp, MINUTE_60_TICK, &home_cfg, &away_cfg, fm::Pitch::TICKS_FULL_TIME));
+
+    const auto& pre_meta = rec.get_frame_meta(MINUTE_60_TICK - 1);
+    REQUIRE(pre_meta.home_direct_pct == 50);
+    REQUIRE(pre_meta.home_tempo_pct == 50);
+    REQUIRE(pre_meta.away_direct_pct == 50);
+    REQUIRE(pre_meta.away_tempo_pct == 50);
+
+    const auto& post_meta = rec.get_frame_meta(MINUTE_60_TICK);
+    REQUIRE(post_meta.home_direct_pct == 17);
+    REQUIRE(post_meta.home_tempo_pct == 83);
+    REQUIRE(post_meta.away_direct_pct == 91);
+    REQUIRE(post_meta.away_tempo_pct == 24);
+
+    const auto& end_meta = rec.get_frame_meta(fm::Pitch::TICKS_FULL_TIME - 1);
+    REQUIRE(end_meta.home_direct_pct == 17);
+    REQUIRE(end_meta.home_tempo_pct == 83);
+    REQUIRE(end_meta.away_direct_pct == 91);
+    REQUIRE(end_meta.away_tempo_pct == 24);
+}
+

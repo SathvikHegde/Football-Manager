@@ -185,4 +185,52 @@ inline void reduce_pi_2(float x, int32_t& out_k, float& out_r) noexcept {
     return (ef * detail::LN2_LO + ln_m) + ef * detail::LN2_HI;
 }
 
+[[nodiscard]] inline float exp(float x) noexcept {
+    if (!(x == x)) {
+        return x;
+    }
+    if (x > 88.722839f) {
+        return std::numeric_limits<float>::infinity();
+    }
+    if (x < -103.972077f) {
+        return 0.0f;
+    }
+    if (x == 0.0f) {
+        return 1.0f;
+    }
+
+    constexpr float INV_LN2 = 1.44269504088896340736f;
+    const float y = x * INV_LN2;
+    const int32_t k = static_cast<int32_t>((y >= 0.0f) ? (y + 0.5f) : (y - 0.5f));
+    const float kf = static_cast<float>(k);
+    const float r = (x - kf * detail::LN2_HI) - kf * detail::LN2_LO;
+
+    float p = 1.0f / 5040.0f;
+    p = p * r + (1.0f / 720.0f);
+    p = p * r + (1.0f / 120.0f);
+    p = p * r + (1.0f / 24.0f);
+    p = p * r + (1.0f / 6.0f);
+    p = p * r + 0.5f;
+    p = p * r + 1.0f;
+    p = p * r + 1.0f;
+
+    if (k >= -126 && k <= 127) {
+        const float scale = std::bit_cast<float>(static_cast<uint32_t>(k + 127) << 23u);
+        return p * scale;
+    }
+    if (k > 127) {
+        const float s1 = std::bit_cast<float>(static_cast<uint32_t>(127 + 127) << 23u);
+        const float s2 = std::bit_cast<float>(static_cast<uint32_t>((k - 127) + 127) << 23u);
+        return (p * s1) * s2;
+    }
+    // Subnormal range (k < -126)
+    const int32_t k2 = k + 126;
+    if (k2 < -24) {
+        return 0.0f;
+    }
+    const float s1 = std::bit_cast<float>(1u << 23u); // 2^-126
+    const float s2 = std::bit_cast<float>(static_cast<uint32_t>(k2 + 127) << 23u);
+    return (p * s2) * s1;
+}
+
 } // namespace fm::math

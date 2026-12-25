@@ -79,7 +79,18 @@ int run_single_match(uint64_t seed) {
               << " (" << stats.pass_completion_pct() << "%)\n";
     std::cout << "Possession Split: " << stats.home_possession_pct() << "% - " << stats.away_possession_pct() << "%\n";
     std::cout << "Interceptions:    " << (stats.home.interceptions + stats.away.interceptions)
-              << " | Tackles Won: " << (stats.home.tackles_won + stats.away.tackles_won) << "\n";
+              << " | Loose Rec: " << (stats.home.loose_ball_recoveries + stats.away.loose_ball_recoveries)
+              << " | Tackles Won/Att: " << (stats.home.tackles_won + stats.away.tackles_won)
+              << " / " << (stats.home.tackle_attempts + stats.away.tackle_attempts) << "\n";
+    std::cout << "Shot Zones:       6-yd=" << (stats.home.shots_six_yard + stats.away.shots_six_yard)
+              << ", PenArea=" << (stats.home.shots_pen_area + stats.away.shots_pen_area)
+              << ", Outside=" << (stats.home.shots_outside_box + stats.away.shots_outside_box)
+              << " | xG=" << std::setprecision(2) << (stats.home.xg_total + stats.away.xg_total) << "\n";
+    std::cout << "Goal Types:       Open=" << (stats.home.goals_open_play + stats.away.goals_open_play)
+              << ", Corner=" << (stats.home.goals_corner + stats.away.goals_corner)
+              << ", OG=" << (stats.home.own_goals_conceded + stats.away.own_goals_conceded) << "\n";
+    std::cout << "Sequences/Tempo:  Seqs=" << (stats.home.possession_sequences + stats.away.possession_sequences)
+              << " | StopTicks=" << stats.stop_ticks << "\n";
     std::cout << "Set Pieces:       Throw-Ins=" << (stats.home.throw_ins + stats.away.throw_ins)
               << ", Corners=" << (stats.home.corners + stats.away.corners)
               << ", GoalKicks=" << (stats.home.goal_kicks + stats.away.goal_kicks) << "\n";

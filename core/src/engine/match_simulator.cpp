@@ -212,6 +212,7 @@ void apply_recorded_tactics_at_tick(MatchState& state,
 
 void MatchSimulator::reset(uint64_t /*seed*/) {
     recent_events_.clear();
+    tick_diag_ = TickDiagnostics{};
 }
 
 void MatchSimulator::initialize_match(MatchState& state,
@@ -255,6 +256,7 @@ void MatchSimulator::initialize_match(MatchState& state,
 
 void MatchSimulator::step_tick(MatchState& state) {
     recent_events_.clear();
+    tick_diag_ = TickDiagnostics{};
 
     if (state.play_state == PlayState::FullTime) {
         return;
@@ -389,6 +391,9 @@ void MatchSimulator::step_tick(MatchState& state) {
         if (state.players[i].action_cooldown_ticks > 0) {
             state.players[i].action_cooldown_ticks--;
         }
+        if (state.players[i].tackle_cooldown_ticks > 0) {
+            state.players[i].tackle_cooldown_ticks--;
+        }
     }
 
     AI::update_goalkeeper_position(state, 0);
@@ -447,17 +452,7 @@ void MatchSimulator::step_tick(MatchState& state) {
     // Swept goalpost & crossbar rebound check
     resolve_woodwork_collision(state, recent_events_);
 
-    // Goalkeeper shot reaction & dive intercept (runs before next tick's goal-line evaluation)
-    if (state.shot_active) {
-        if (!AI::resolve_shot_intercept(state, 0, recent_events_)) {
-            AI::resolve_shot_intercept(state, 11, recent_events_);
-        }
-        if (state.ball.velocity.length_sq() < 1.5f) {
-            state.shot_active = false;
-        }
-    }
-
-    // Swept outfield defender shot blocking (prevents fast shots tunneling through defenders)
+    // Swept outfield defender shot blocking (runs BEFORE GK intercept so close-range blocks take precedence)
     if (state.shot_active && state.ball.owner_slot == -1 &&
         state.shot_shooter_slot >= 0 && state.shot_shooter_slot < 22) {
         const uint8_t shooter_team = state.players[static_cast<std::size_t>(state.shot_shooter_slot)].team_id;
@@ -505,6 +500,16 @@ void MatchSimulator::step_tick(MatchState& state) {
         }
     }
 
+    // Goalkeeper shot reaction & dive intercept (runs after defender blocks, before next tick's goal-line evaluation)
+    if (state.shot_active) {
+        if (!AI::resolve_shot_intercept(state, 0, recent_events_)) {
+            AI::resolve_shot_intercept(state, 11, recent_events_);
+        }
+        if (state.ball.velocity.length_sq() < 1.5f) {
+            state.shot_active = false;
+        }
+    }
+
     // Step 2D kinematics and stamina for all 22 players
     for (std::size_t i = 0; i < 22; ++i) {
         auto& p = state.players[i];
@@ -524,63 +529,100 @@ void MatchSimulator::step_tick(MatchState& state) {
         }
     }
 
-    // Contested Tackling (defender within 1.05m of ball carrier)
+    // Contested Tackling (intent, facing/approach angle gate, separate per-defender tackle cooldown)
     if (state.ball.owner_slot >= 0 && state.ball.owner_slot < 22) {
+        enum class TackleOutcome : uint8_t { CleanWin, Deflection, Miss }; // Foul added in Stage 5C
+
         auto& carrier = state.players[static_cast<std::size_t>(state.ball.owner_slot)];
+        const Vec2 carrier_fwd{fm::math::cos(carrier.facing_rad), fm::math::sin(carrier.facing_rad)};
         const int8_t opp_start = (carrier.team_id == 0) ? 11 : 0;
 
         for (int8_t o = opp_start; o < opp_start + 11; ++o) {
             auto& def = state.players[static_cast<std::size_t>(o)];
-            if (def.action_cooldown_ticks > 0) continue;
-            if ((def.position - carrier.position).length() < 1.05f) {
-                const float shield_mod = (carrier.current_action == ActionType::Shield) ? -0.18f : 0.0f;
-                const float p_success = std::clamp(
-                    0.42f + 0.55f * def.attrs.norm(def.attrs.tackling)
-                          - 0.55f * carrier.attrs.norm(carrier.attrs.dribbling)
-                          + shield_mod,
-                    0.10f, 0.90f);
+            if (def.action_cooldown_ticks > 0 || def.tackle_cooldown_ticks > 0) continue;
 
-                if (state.rng.next_float() < p_success) {
-                    const bool clean_steal = (state.rng.next_float() < (0.24f + 0.54f * def.attrs.norm(def.attrs.tackling)));
-                    if (clean_steal) {
-                        state.ball.owner_slot = o;
-                        state.ball.velocity = Vec3{def.velocity.x, def.velocity.y, 0.0f};
-                        state.last_possessing_team = static_cast<int8_t>(def.team_id);
-                    } else {
-                        Vec2 deflect_dir = Vec2{fm::math::cos(def.facing_rad), fm::math::sin(def.facing_rad)};
-                        if (deflect_dir.length_sq() < 0.01f) {
-                            deflect_dir = Vec2{Pitch::attack_direction(def.team_id, state.half), 0.0f};
-                        }
-                        const float impulse = 2.5f + 2.5f * state.rng.next_float();
-                        state.ball.owner_slot = -1;
-                        state.ball.velocity = Vec3{deflect_dir.x * impulse, deflect_dir.y * impulse, 0.5f};
-                        state.ball.claim_lock_ticks = 3;
-                    }
-                    state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
-                    state.ball.prev_position = state.ball.position;
-                    state.ball.last_touch_slot = o;
-                    state.ball.last_touch_team = static_cast<int8_t>(def.team_id);
-                    state.shot_active = false;
-                    state.open_play_pass_active = false;
-                    state.pass_target_slot = -1;
-                    state.possession_change_tick = state.tick;
+            // Intent gate: ignore defenders passively brushing past a carrier
+            const bool gk_smother = (def.role == RoleId::Goalkeeper) &&
+                                    Pitch::is_in_own_penalty_area(def.position, def.team_id, state.half);
+            if (def.current_action != ActionType::Tackle && !gk_smother) continue;
 
-                    carrier.action_cooldown_ticks = 9; // 0.45s stun
-                    carrier.current_action = ActionType::Idle;
+            const Vec2 to_carrier = carrier.position - def.position;
+            const float dist_sq = to_carrier.length_sq();
+            if (dist_sq >= (1.05f * 1.05f)) continue;
 
-                    MatchEvent tackle_evt{};
-                    tackle_evt.tick = state.tick;
-                    tackle_evt.type = EventType::TackleWon;
-                    tackle_evt.primary_slot = o;
-                    tackle_evt.secondary_slot = static_cast<int8_t>(carrier.slot_index);
-                    tackle_evt.location = carrier.position;
-                    recent_events_.push_back(tackle_evt);
-                } else {
-                    def.action_cooldown_ticks = 11; // 0.55s recover
-                    def.current_action = ActionType::Idle;
-                }
-                break; // One tackle contest resolved per tick
+            // Facing gate: defender must be oriented toward the ball carrier
+            const Vec2 def_fwd{fm::math::cos(def.facing_rad), fm::math::sin(def.facing_rad)};
+            Vec2 to_carrier_dir = (dist_sq > 1e-6f) ? to_carrier.normalized() : def_fwd;
+            if (def_fwd.dot(to_carrier_dir) < 0.25f) continue;
+
+            // Approach angle relative to carrier facing (front vs side vs trailing chase from behind)
+            const float carrier_side_dot = carrier_fwd.dot(to_carrier_dir * -1.0f);
+            float angle_mod = 0.0f;
+            if (carrier_side_dot < -0.35f) {
+                angle_mod = -0.22f; // Trailing chase from behind
+            } else if (carrier_side_dot <= 0.35f) {
+                angle_mod = -0.06f; // Side-on challenge
             }
+
+            if (def.team_id == 0) tick_diag_.tackle_attempts_home++;
+            else tick_diag_.tackle_attempts_away++;
+
+            const float shield_mod = (carrier.current_action == ActionType::Shield) ? -0.18f : 0.0f;
+            const float p_success = std::clamp(
+                0.38f + 0.52f * def.attrs.norm(def.attrs.tackling)
+                      - 0.52f * carrier.attrs.norm(carrier.attrs.dribbling)
+                      + shield_mod + angle_mod,
+                0.08f, 0.85f);
+
+            TackleOutcome outcome = TackleOutcome::Miss;
+            if (state.rng.next_float() < p_success) {
+                const bool clean_steal = (state.rng.next_float() < (0.24f + 0.54f * def.attrs.norm(def.attrs.tackling)));
+                outcome = clean_steal ? TackleOutcome::CleanWin : TackleOutcome::Deflection;
+            }
+
+            if (outcome != TackleOutcome::Miss) {
+                if (outcome == TackleOutcome::CleanWin) {
+                    state.ball.owner_slot = o;
+                    state.ball.velocity = Vec3{def.velocity.x, def.velocity.y, 0.0f};
+                    state.last_possessing_team = static_cast<int8_t>(def.team_id);
+                } else {
+                    Vec2 deflect_dir = def_fwd;
+                    if (deflect_dir.length_sq() < 0.01f) {
+                        deflect_dir = Vec2{Pitch::attack_direction(def.team_id, state.half), 0.0f};
+                    }
+                    const float impulse = 2.5f + 2.5f * state.rng.next_float();
+                    state.ball.owner_slot = -1;
+                    state.ball.velocity = Vec3{deflect_dir.x * impulse, deflect_dir.y * impulse, 0.5f};
+                    state.ball.claim_lock_ticks = 3;
+                }
+                state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
+                state.ball.prev_position = state.ball.position;
+                state.ball.last_touch_slot = o;
+                state.ball.last_touch_team = static_cast<int8_t>(def.team_id);
+                state.shot_active = false;
+                state.open_play_pass_active = false;
+                state.pass_target_slot = -1;
+                state.possession_change_tick = state.tick;
+
+                def.tackle_cooldown_ticks = 16;   // 0.8s before next tackle attempt
+                carrier.action_cooldown_ticks = 9;  // 0.45s stumble stun
+                carrier.current_action = ActionType::Idle;
+
+                MatchEvent tackle_evt{};
+                tackle_evt.tick = state.tick;
+                tackle_evt.type = EventType::TackleWon;
+                tackle_evt.primary_slot = o;
+                tackle_evt.secondary_slot = static_cast<int8_t>(carrier.slot_index);
+                tackle_evt.location = carrier.position;
+                recent_events_.push_back(tackle_evt);
+            } else {
+                // Brief deceleration/turn recovery instead of freezing beaten defender in Idle for 11 ticks
+                def.tackle_cooldown_ticks = 24;     // 1.2s per-defender tackle cooldown
+                def.action_cooldown_ticks = 6;      // 0.30s unbalanced lunge recovery (down from 11)
+                def.velocity = def.velocity * 0.35f;
+                def.current_action = ActionType::Move;
+            }
+            break; // One tackle contest resolved per tick
         }
     }
 
@@ -647,7 +689,8 @@ void MatchSimulator::step_tick(MatchState& state) {
                 comp_evt.secondary_slot = claimer;
                 comp_evt.location = p.position;
                 recent_events_.push_back(comp_evt);
-            } else if (state.ball.last_touch_team >= 0 &&
+            } else if (state.open_play_pass_active &&
+                       state.ball.last_touch_team >= 0 &&
                        state.ball.last_touch_team != static_cast<int8_t>(p.team_id)) {
                 MatchEvent int_evt{};
                 int_evt.tick = state.tick;
@@ -656,6 +699,11 @@ void MatchSimulator::step_tick(MatchState& state) {
                 int_evt.secondary_slot = state.ball.last_touch_slot;
                 int_evt.location = p.position;
                 recent_events_.push_back(int_evt);
+                state.possession_change_tick = state.tick;
+            } else if (state.ball.last_touch_team >= 0 &&
+                       state.ball.last_touch_team != static_cast<int8_t>(p.team_id)) {
+                if (p.team_id == 0) tick_diag_.loose_recoveries_home++;
+                else tick_diag_.loose_recoveries_away++;
                 state.possession_change_tick = state.tick;
             }
 
@@ -761,18 +809,18 @@ void MatchSimulator::simulate_match(MatchState& state,
 void MatchSimulator::simulate_headless(MatchState& state,
                                        MatchStats& stats,
                                        uint32_t max_ticks) {
-    stats.home_formation = state.home_tactics.formation;
-    stats.away_formation = state.away_tactics.formation;
-    stats.total_ticks = 0;
-    stats.open_play_ticks = 0;
-    stats.home = TeamMatchStats{};
-    stats.away = TeamMatchStats{};
+    stats.reset(state, stats.seed, stats.home_rating, stats.away_rating);
 
     while (state.tick < max_ticks && state.play_state != PlayState::FullTime) {
         step_tick(state);
         stats.accumulate_tick(state);
+        stats.accumulate_tick_diagnostics(
+            tick_diag_.tackle_attempts_home,
+            tick_diag_.tackle_attempts_away,
+            tick_diag_.loose_recoveries_home,
+            tick_diag_.loose_recoveries_away);
         if (!recent_events_.empty()) {
-            stats.accumulate_events(recent_events_);
+            stats.accumulate_events(recent_events_, state);
         }
     }
     stats.finalize(state);

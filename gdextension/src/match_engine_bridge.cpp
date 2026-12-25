@@ -385,11 +385,10 @@ Dictionary MatchEngineBridge::get_team_tactics_at_tick(int tick, int team_id) co
     const fm::FormationId formation = (safe_team == 0) ? meta.home_formation : meta.away_formation;
     const float def_line = static_cast<float>(safe_team == 0 ? meta.home_def_line_pct : meta.away_def_line_pct) / 100.0f;
     const float pressing = static_cast<float>(safe_team == 0 ? meta.home_press_pct : meta.away_press_pct) / 100.0f;
-    const fm::TacticalConfig resolved = resolve_tactics_at_tick(
-        checkpoint_mgr_, current_state_, static_cast<uint32_t>(tick), safe_team, true);
+    const float directness = static_cast<float>(safe_team == 0 ? meta.home_direct_pct : meta.away_direct_pct) / 100.0f;
+    const float tempo = static_cast<float>(safe_team == 0 ? meta.home_tempo_pct : meta.away_tempo_pct) / 100.0f;
 
-    return make_tactics_dict(safe_team, formation, def_line, pressing,
-                             resolved.passing_directness, resolved.tempo);
+    return make_tactics_dict(safe_team, formation, def_line, pressing, directness, tempo);
 }
 
 void MatchEngineBridge::apply_tactical_change(int team_id, int formation_id, float defensive_line, float pressing) {

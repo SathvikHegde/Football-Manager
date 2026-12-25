@@ -155,6 +155,23 @@ TEST_CASE("Phase R3 - Deterministic Math Accuracy Across Full Domain", "[determi
         const float v = static_cast<float>(i) * 0.031f;
         REQUIRE(std::abs(fm::math::log(v) - std::log(v)) < 1e-5f);
     }
+
+    // exp across negative, zero, positive, and overflow/underflow boundaries
+    REQUIRE(fm::math::exp(0.0f) == 1.0f);
+    REQUIRE(fm::math::exp(-120.0f) == 0.0f);
+    for (int i = -100; i <= 100; ++i) {
+        const float x = static_cast<float>(i) * 0.1f;
+        const float ref = std::exp(x);
+        const float got = fm::math::exp(x);
+        const float tol = std::max(1e-5f, ref * 1e-5f);
+        REQUIRE(std::abs(got - ref) < tol);
+    }
+    for (float x : {-88.0f, -50.0f, -10.0f, -0.3465f, 0.3465f, 10.0f, 50.0f, 88.0f}) {
+        const float ref = std::exp(x);
+        const float got = fm::math::exp(x);
+        const float tol = std::max(1e-5f, ref * 1e-5f);
+        REQUIRE(std::abs(got - ref) < tol);
+    }
 }
 
 TEST_CASE("Phase R3 - Cross-OS FNV-1a Match Recording Hash (2400 Ticks, 0xDEADBEEF)", "[determinism]") {
@@ -179,5 +196,5 @@ TEST_CASE("Phase R3 - Cross-OS FNV-1a Match Recording Hash (2400 Ticks, 0xDEADBE
 
     std::cout << "  [Cross-OS FNV-1a Hash] 2400 ticks (0xDEADBEEF): 0x"
               << std::hex << std::setw(16) << std::setfill('0') << hash << std::dec << "\n";
-    REQUIRE(hash == 0x6520ab5d9fd2cbc8ULL);
+    REQUIRE(hash == 0x8d9313268175988eULL);
 }
