@@ -37,7 +37,18 @@ struct TacticalConfig {
 };
 
 enum class PlayState : uint8_t {
-    Kickoff, OpenPlay, ThrowIn, GoalKick, Corner, GoalScored, HalfTime, FullTime
+    Kickoff = 0, OpenPlay = 1, ThrowIn = 2, GoalKick = 3, Corner = 4, GoalScored = 5, HalfTime = 6, FullTime = 7,
+    FreeKick = 8, Penalty = 9, OffsideRestart = 10
+};
+
+struct OffsideSnapshot {
+    bool active{false};
+    int8_t attacking_team{-1};
+    int8_t passer_slot{-1};
+    float ball_x_at_kick{0.0f};
+    std::array<bool, 22> flagged{};
+
+    [[nodiscard]] constexpr bool operator==(const OffsideSnapshot& o) const = default;
 };
 
 struct MatchState {
@@ -73,6 +84,19 @@ struct MatchState {
     float shot_initial_speed{0.0f};
     uint16_t stuck_ball_ticks{0};
     Vec2 last_ball_check_pos{0.0f, 0.0f};
+
+    // Stage 5C: Core laws (offside snapshot, free kicks, penalties, active GK slot)
+    OffsideSnapshot offside_snapshot{};
+    uint8_t home_gk_slot{0};
+    uint8_t away_gk_slot{11};
+    bool free_kick_direct{true};
+    bool penalty_in_flight{false};
+    int8_t penalty_taker_slot{-1};
+    int8_t penalty_gk_guess{0}; // -1 = -Y dive, 0 = hold center, +1 = +Y dive
+
+    [[nodiscard]] constexpr uint8_t gk_slot(uint8_t team_id) const noexcept {
+        return (team_id == 0) ? home_gk_slot : away_gk_slot;
+    }
 
     [[nodiscard]] constexpr bool operator==(const MatchState& o) const = default;
 };

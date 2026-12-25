@@ -37,7 +37,13 @@ const MAJOR_EVENT_TYPES := {
 	17: true, # TacticalChange
 	18: true, # OwnGoal
 	19: true, # ShotBlocked
-	21: true  # WoodworkHit
+	21: true, # WoodworkHit
+	22: true, # Offside
+	23: true, # Foul
+	24: true, # YellowCard
+	25: true, # RedCard
+	26: true, # PenaltyAwarded
+	27: true  # FreeKick
 }
 
 func _ready() -> void:
@@ -103,6 +109,10 @@ func update_hud(tick: int, hud_state: Dictionary) -> void:
 				play_state_label.add_theme_color_override("font_color", Color(0.35, 1.0, 0.55, 1.0))
 			6, 7: # HalfTime / FullTime
 				play_state_label.add_theme_color_override("font_color", Color(0.85, 0.85, 0.95, 1.0))
+			9: # Penalty
+				play_state_label.add_theme_color_override("font_color", Color(1.0, 0.57, 0.0, 1.0))
+			8, 10: # FreeKick / OffsideRestart
+				play_state_label.add_theme_color_override("font_color", Color(0.95, 0.72, 0.35, 1.0))
 			_: # Set pieces
 				play_state_label.add_theme_color_override("font_color", Color(0.45, 0.85, 1.0, 1.0))
 
@@ -163,6 +173,18 @@ func update_hud(tick: int, hud_state: Dictionary) -> void:
 				color_hex = "#ebcb8b"
 			elif etype == 17: # TacticalChange
 				color_hex = "#d08770"
+			elif etype == 22: # Offside
+				color_hex = "#b48ead"
+			elif etype == 23: # Foul
+				color_hex = "#e08b5a"
+			elif etype == 24: # YellowCard
+				color_hex = "#ffea00"
+			elif etype == 25: # RedCard
+				color_hex = "#ff5252"
+			elif etype == 26: # PenaltyAwarded
+				color_hex = "#ff9100"
+			elif etype == 27: # FreeKick
+				color_hex = "#81a1c1"
 			visible_major_lines.append("[color=%s][%s] %s[/color]" % [color_hex, ts, msg])
 			log_dirty = true
 

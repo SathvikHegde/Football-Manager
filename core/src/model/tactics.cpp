@@ -131,8 +131,19 @@ namespace {
 
 void sync_team_roles(MatchState& state, uint8_t team_id, FormationId formation) {
     const std::size_t start = (team_id == 0) ? 0 : 11;
+    const uint8_t active_gk = state.gk_slot(team_id);
     for (std::size_t local = 0; local < 11; ++local) {
-        state.players[start + local].role = get_formation_role(formation, static_cast<uint8_t>(local));
+        auto& p = state.players[start + local];
+        if (p.sent_off) continue;
+        if (start + local == active_gk) {
+            p.role = RoleId::Goalkeeper;
+            continue;
+        }
+        p.role = get_formation_role(formation, static_cast<uint8_t>(local));
+        if (p.role == RoleId::Goalkeeper) {
+            // Original slot 0/11 when an emergency outfield GK is active
+            p.role = RoleId::Midfielder;
+        }
     }
 }
 

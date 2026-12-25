@@ -2,6 +2,7 @@
 #include "fm/engine/ball_physics.hpp"
 #include "fm/engine/pitch.hpp"
 #include "fm/engine/player_kinematics.hpp"
+#include "fm/engine/rules.hpp"
 #include "fm/math/det_math.hpp"
 #include <algorithm>
 
@@ -53,11 +54,34 @@ constexpr float SHOT_SPIN_BASE_RAD_S = 10.0f;
 constexpr float SHOT_SPIN_SKILL_RAD_S = 18.0f;
 constexpr uint16_t SHOT_COOLDOWN_TICKS = 6;
 
+// Stage 5C: Set-piece shot constants (penalties & direct free kicks)
+constexpr float PENALTY_CORNER_BIAS_BASE_M = 2.25f;
+constexpr float PENALTY_CORNER_BIAS_SKILL_M = 0.85f;
+constexpr float PENALTY_SIGMA_THETA_BASE = 0.038f;
+constexpr float PENALTY_SIGMA_THETA_SKILL_SPAN = 0.028f;
+constexpr float PENALTY_SPEED_BASE_MS = 26.0f;
+constexpr float PENALTY_SPEED_SKILL_MS = 5.0f;
+constexpr float PENALTY_AIM_Z_MIN_M = 0.35f;
+constexpr float PENALTY_AIM_Z_SPAN_M = 1.55f;
+constexpr float PENALTY_SIGMA_VZ_BASE = 0.36f;
+constexpr float PENALTY_SIGMA_VZ_SKILL_SPAN = 0.26f;
+constexpr float FK_CORNER_BIAS_BASE_M = 1.45f;
+constexpr float FK_CORNER_BIAS_SKILL_M = 1.15f;
+constexpr float FK_SIGMA_THETA_MIN = 0.142f;       // §5.2 guardrail: 0.14 - 0.28 rad
+constexpr float FK_SIGMA_THETA_SPAN = 0.048f;
+constexpr float FK_SPEED_BASE_MS = 21.5f;
+constexpr float FK_SPEED_SKILL_MS = 6.0f;
+constexpr float FK_WALL_CLEAR_VZ_BONUS_MS = 1.15f;
+constexpr float FK_SPIN_BASE_RAD_S = 14.0f;
+constexpr float FK_SPIN_SKILL_RAD_S = 16.0f;
+
 float compute_pressure_factor(const MatchState& state, const PlayerAgent& carrier) {
     const int8_t opp_start = (carrier.team_id == 0) ? 11 : 0;
     float min_dist = 1e9f;
     for (int8_t o = opp_start; o < opp_start + 11; ++o) {
-        const float d = (state.players[static_cast<std::size_t>(o)].position - carrier.position).length();
+        const auto& opp = state.players[static_cast<std::size_t>(o)];
+        if (opp.sent_off) continue;
+        const float d = (opp.position - carrier.position).length();
         if (d < min_dist) min_dist = d;
     }
     if (min_dist <= PRESSURE_CLOSE_DIST_M) return 1.0f;
@@ -143,7 +167,7 @@ float compute_shot_xg(const MatchState& state,
 
     // Outfield defender lane density inside shooting cone and immediate shooting pressure
     const int8_t opp_start = (team_id == 0) ? 11 : 0;
-    const uint8_t opp_gk_slot = static_cast<uint8_t>(opp_start);
+    const uint8_t opp_gk_slot = state.gk_slot(static_cast<uint8_t>(1 - team_id));
     const Vec2 shot_vec = goal_center - shot_origin;
     const float shot_len_sq = std::max(shot_vec.length_sq(), 1e-4f);
     const float shot_len = std::max(dist_to_goal, 0.01f);
@@ -153,7 +177,9 @@ float compute_shot_xg(const MatchState& state,
     float min_opp_dist = 1e9f;
     for (int8_t o = opp_start; o < opp_start + 11; ++o) {
         if (o == static_cast<int8_t>(opp_gk_slot)) continue;
-        const Vec2& opp_pos = state.players[static_cast<std::size_t>(o)].position;
+        const auto& opp = state.players[static_cast<std::size_t>(o)];
+        if (opp.sent_off) continue;
+        const Vec2& opp_pos = opp.position;
         const Vec2 rel = opp_pos - shot_origin;
         const float d = rel.length();
         if (d < min_opp_dist) min_opp_dist = d;
@@ -289,6 +315,7 @@ void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEv
         state.ball.last_touch_team = static_cast<int8_t>(player.team_id);
         state.ball.claim_lock_ticks = 2;
         state.shot_active = false;
+        state.penalty_in_flight = false;
         state.open_play_pass_active = true;
         state.pass_target_slot = player.action_target_slot;
         state.last_passer_slot = -1;
@@ -296,6 +323,7 @@ void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEv
             state.last_possessing_team = static_cast<int8_t>(player.team_id);
             state.possession_change_tick = state.tick;
         }
+        MatchRules::capture_offside_snapshot(state, player.team_id, static_cast<int8_t>(player_index));
 
         player.facing_rad = fm::math::atan2(exec_dir.y, exec_dir.x);
         player.action_cooldown_ticks = PASS_COOLDOWN_TICKS;
@@ -313,7 +341,7 @@ void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEv
 
     if (player.current_action == ActionType::Shoot) {
         const float goal_x = Pitch::target_goal_x(player.team_id, state.half);
-        const uint8_t opp_gk_slot = (player.team_id == 0) ? 11 : 0;
+        const uint8_t opp_gk_slot = state.gk_slot(static_cast<uint8_t>(1 - player.team_id));
         const auto& opp_gk = state.players[opp_gk_slot];
         const float attr_norm = player.attrs.norm(player.attrs.shooting);
 
@@ -368,12 +396,14 @@ void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEv
         const float effective_flight_speed = std::clamp(arrival_dist_2d / arrival.flight_time_s, 6.0f, 38.0f);
 
         state.shot_active = true;
+        state.penalty_in_flight = false;
         state.shot_shooter_slot = static_cast<int8_t>(player_index);
         state.shot_fired_tick = state.tick;
         state.shot_gk_start_pos = opp_gk.position;
         state.shot_origin = ball_2d;
         state.shot_target_pos = arrival_pos;
         state.shot_initial_speed = effective_flight_speed;
+        MatchRules::capture_offside_snapshot(state, player.team_id, static_cast<int8_t>(player_index));
 
         player.facing_rad = fm::math::atan2(exec_dir.y, exec_dir.x);
         player.action_cooldown_ticks = SHOT_COOLDOWN_TICKS;
@@ -409,7 +439,9 @@ void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEv
         float min_d2 = 1e9f;
         Vec2 nearest_opp = player.position;
         for (int8_t o = opp_start; o < opp_start + 11; ++o) {
-            const Vec2& op = state.players[static_cast<std::size_t>(o)].position;
+            const auto& opp = state.players[static_cast<std::size_t>(o)];
+            if (opp.sent_off) continue;
+            const Vec2& op = opp.position;
             const float d2 = (op - player.position).length_sq();
             if (d2 < min_d2) {
                 min_d2 = d2;
@@ -429,6 +461,141 @@ void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEv
                 while (player.facing_rad < -fm::math::PI) player.facing_rad += fm::math::TWO_PI;
             }
         }
+    }
+}
+
+void execute_set_piece_shot(MatchState& state,
+                            uint8_t taker_slot,
+                            bool is_penalty,
+                            std::vector<MatchEvent>& events) {
+    if (taker_slot >= state.players.size()) return;
+
+    auto& taker = state.players[taker_slot];
+    const uint8_t team_id = taker.team_id;
+    const float attack_dir = Pitch::attack_direction(team_id, state.half);
+    const float goal_x = Pitch::target_goal_x(team_id, state.half);
+    const uint8_t opp_gk_slot = state.gk_slot(static_cast<uint8_t>(1 - team_id));
+    const auto& opp_gk = state.players[opp_gk_slot];
+    const float attr_norm = taker.attrs.norm(taker.attrs.shooting);
+    const Vec2 ball_2d{state.ball.position.x, state.ball.position.y};
+
+    float aim_y = 0.0f;
+    float aim_z = 1.0f;
+    float shot_speed = 25.0f;
+    float sigma_theta = 0.15f;
+    float sigma_vz = 1.2f;
+    Vec3 spin{0.0f, 0.0f, 0.0f};
+    float vz_bonus = 0.0f;
+
+    if (is_penalty) {
+        const float side_sign = (state.rng.next_float() < 0.5f) ? -1.0f : 1.0f;
+        const float corner_bias = PENALTY_CORNER_BIAS_BASE_M + PENALTY_CORNER_BIAS_SKILL_M * attr_norm;
+        aim_y = side_sign * corner_bias;
+        aim_z = PENALTY_AIM_Z_MIN_M + PENALTY_AIM_Z_SPAN_M * state.rng.next_float();
+        sigma_theta = PENALTY_SIGMA_THETA_BASE + PENALTY_SIGMA_THETA_SKILL_SPAN * (1.0f - attr_norm);
+        const float power_err = std::clamp(state.rng.next_gaussian(1.0f, 0.04f), 0.90f, 1.10f);
+        shot_speed = (PENALTY_SPEED_BASE_MS + PENALTY_SPEED_SKILL_MS * attr_norm) * power_err;
+        sigma_vz = PENALTY_SIGMA_VZ_BASE + PENALTY_SIGMA_VZ_SKILL_SPAN * (1.0f - attr_norm);
+        spin = Vec3{0.0f, 0.0f, side_sign * attack_dir * (3.0f + 4.0f * state.rng.next_float())};
+    } else {
+        const float corner_bias = FK_CORNER_BIAS_BASE_M + FK_CORNER_BIAS_SKILL_M * attr_norm;
+        aim_y = (fm::math::fabs(opp_gk.position.y) < SHOT_GK_CENTER_TIE_EPS_M)
+            ? ((state.rng.next_float() < 0.5f) ? -corner_bias : corner_bias)
+            : ((opp_gk.position.y > 0.0f) ? -corner_bias : corner_bias);
+        aim_z = 1.35f + 0.95f * state.rng.next_float();
+        sigma_theta = FK_SIGMA_THETA_MIN + FK_SIGMA_THETA_SPAN * (1.0f - attr_norm);
+        const float power_err = std::clamp(state.rng.next_gaussian(1.0f, 0.06f), 0.86f, 1.14f);
+        shot_speed = (FK_SPEED_BASE_MS + FK_SPEED_SKILL_MS * attr_norm) * power_err;
+        sigma_vz = 1.25f + 0.55f * (1.0f - attr_norm); // §5.2 guardrail: 1.2 - 3.5 m/s
+        const float curl_sign = ((aim_y >= 0.0f) ? 1.0f : -1.0f) * attack_dir;
+        spin = Vec3{0.0f, 0.0f, curl_sign * (FK_SPIN_BASE_RAD_S + FK_SPIN_SKILL_RAD_S * attr_norm)};
+        vz_bonus = FK_WALL_CLEAR_VZ_BONUS_MS;
+    }
+
+    const Vec2 aim_2d{goal_x, aim_y};
+    Vec2 ideal_dir = (aim_2d - ball_2d).normalized();
+    if (ideal_dir.length_sq() < 0.01f) {
+        ideal_dir = Vec2{attack_dir, 0.0f};
+    }
+    const float theta_err = state.rng.next_gaussian(0.0f, sigma_theta);
+    const Vec2 exec_dir = rotate_vec2(ideal_dir, theta_err);
+
+    const float dist_to_goal = std::max(fm::math::fabs(goal_x - ball_2d.x), 1.0f);
+    const float vx = exec_dir.x * shot_speed;
+    const float vy = exec_dir.y * shot_speed;
+    const float t_est = (fm::math::fabs(vx) > 1.0f) ? (dist_to_goal / fm::math::fabs(vx)) : (dist_to_goal / shot_speed);
+    const float ideal_vz = (aim_z - state.ball.position.z) / std::max(t_est, 0.1f) + 0.5f * 9.81f * t_est + vz_bonus;
+    const float vz = std::clamp(ideal_vz + state.rng.next_gaussian(0.0f, sigma_vz), is_penalty ? 0.1f : 0.8f, 15.0f);
+
+    state.ball.position.x = std::clamp(state.ball.position.x, -Pitch::HALF_LENGTH + 0.25f, Pitch::HALF_LENGTH - 0.25f);
+    state.ball.position.y = std::clamp(state.ball.position.y, -Pitch::HALF_WIDTH + 0.25f, Pitch::HALF_WIDTH - 0.25f);
+    state.ball.position.z = 0.0f;
+    state.ball.prev_position = state.ball.position;
+    state.ball.velocity = Vec3{vx, vy, vz};
+    state.ball.spin_rad_s = spin;
+    state.ball.owner_slot = -1;
+    state.ball.last_touch_slot = static_cast<int8_t>(taker_slot);
+    state.ball.last_touch_team = static_cast<int8_t>(team_id);
+    state.ball.claim_lock_ticks = is_penalty ? 3 : 2;
+    state.pass_target_slot = -1;
+    state.open_play_pass_active = false;
+    state.last_passer_slot = -1;
+    state.last_pass_received_tick = 0;
+    state.last_possessing_team = static_cast<int8_t>(team_id);
+    state.possession_change_tick = 0;
+    state.stuck_ball_ticks = 0;
+
+    // Independent GK guess on penalty (zero peeking at kicker's aim)
+    if (is_penalty) {
+        const float gr = state.rng.next_float();
+        state.penalty_gk_guess = (gr < 0.44f) ? int8_t{-1} : ((gr < 0.88f) ? int8_t{1} : int8_t{0});
+        state.penalty_in_flight = true;
+        state.penalty_taker_slot = static_cast<int8_t>(taker_slot);
+    } else {
+        state.penalty_in_flight = false;
+        state.penalty_taker_slot = -1;
+        state.penalty_gk_guess = 0;
+    }
+
+    const GoalArrivalPreview arrival = predict_goal_plane_arrival(state.ball, goal_x, attack_dir);
+    const Vec3 arrival_pos = arrival.pos;
+    const float arrival_dist_2d = std::max((Vec2{arrival_pos.x, arrival_pos.y} - ball_2d).length(), 1.0f);
+    const float effective_flight_speed = std::clamp(arrival_dist_2d / arrival.flight_time_s, 6.0f, 38.0f);
+
+    state.shot_active = true;
+    state.shot_shooter_slot = static_cast<int8_t>(taker_slot);
+    state.shot_fired_tick = state.tick;
+    state.shot_gk_start_pos = opp_gk.position;
+    state.shot_origin = ball_2d;
+    state.shot_target_pos = arrival_pos;
+    state.shot_initial_speed = effective_flight_speed;
+
+    // Offside remains valid for GK parry/woodwork rebounds on both FKs and penalties
+    MatchRules::capture_offside_snapshot(state, team_id, static_cast<int8_t>(taker_slot));
+
+    taker.facing_rad = fm::math::atan2(exec_dir.y, exec_dir.x);
+    taker.current_action = ActionType::Shoot;
+    taker.action_cooldown_ticks = SHOT_COOLDOWN_TICKS;
+    taker.carry_commit_ticks = 0;
+
+    const float xg_est = compute_shot_xg(state, taker_slot, ball_2d, false, is_penalty);
+
+    MatchEvent shot_evt{};
+    shot_evt.tick = state.tick;
+    shot_evt.type = EventType::Shot;
+    shot_evt.primary_slot = static_cast<int8_t>(taker_slot);
+    shot_evt.location = ball_2d;
+    shot_evt.xg_value = xg_est;
+    events.push_back(shot_evt);
+
+    if (fm::math::fabs(arrival_pos.y) < Pitch::HALF_GOAL_WIDTH && arrival_pos.z < Pitch::GOAL_HEIGHT) {
+        MatchEvent sot_evt{};
+        sot_evt.tick = state.tick;
+        sot_evt.type = EventType::ShotOnTarget;
+        sot_evt.primary_slot = static_cast<int8_t>(taker_slot);
+        sot_evt.location = ball_2d;
+        sot_evt.xg_value = xg_est;
+        events.push_back(sot_evt);
     }
 }
 

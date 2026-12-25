@@ -15,15 +15,18 @@ namespace {
 
 const char* play_state_to_str(fm::PlayState ps) {
     switch (ps) {
-        case fm::PlayState::Kickoff:    return "Kickoff";
-        case fm::PlayState::OpenPlay:   return "Open Play";
-        case fm::PlayState::ThrowIn:    return "Throw-In";
-        case fm::PlayState::GoalKick:   return "Goal Kick";
-        case fm::PlayState::Corner:     return "Corner";
-        case fm::PlayState::GoalScored: return "GOAL!";
-        case fm::PlayState::HalfTime:   return "Half-Time";
-        case fm::PlayState::FullTime:   return "Full-Time";
-        default:                        return "Unknown";
+        case fm::PlayState::Kickoff:        return "Kickoff";
+        case fm::PlayState::OpenPlay:       return "Open Play";
+        case fm::PlayState::ThrowIn:        return "Throw-In";
+        case fm::PlayState::GoalKick:       return "Goal Kick";
+        case fm::PlayState::Corner:         return "Corner";
+        case fm::PlayState::GoalScored:     return "GOAL!";
+        case fm::PlayState::HalfTime:       return "Half-Time";
+        case fm::PlayState::FullTime:       return "Full-Time";
+        case fm::PlayState::FreeKick:       return "Free Kick";
+        case fm::PlayState::Penalty:        return "Penalty";
+        case fm::PlayState::OffsideRestart: return "Offside";
+        default:                            return "Unknown";
     }
 }
 
@@ -51,6 +54,12 @@ const char* event_type_to_str(fm::EventType et) {
         case fm::EventType::ShotBlocked:     return "ShotBlocked";
         case fm::EventType::RestartRelease:  return "RestartRelease";
         case fm::EventType::WoodworkHit:     return "WoodworkHit";
+        case fm::EventType::Offside:         return "Offside";
+        case fm::EventType::Foul:            return "Foul";
+        case fm::EventType::YellowCard:      return "YellowCard";
+        case fm::EventType::RedCard:         return "RedCard";
+        case fm::EventType::PenaltyAwarded:  return "PenaltyAwarded";
+        case fm::EventType::FreeKick:        return "FreeKick";
         default:                             return "Event";
     }
 }
@@ -83,6 +92,25 @@ std::string format_event_message(const fm::MatchEvent& evt) {
             return "Shot blocked by " + p1 + " (denied " + p2 + ")";
         case fm::EventType::WoodworkHit:
             return "Off the woodwork! Shot by " + p1;
+        case fm::EventType::Offside:
+            return "Offside! Flag raised against " + p1;
+        case fm::EventType::Foul:
+            return (evt.xg_value >= 0.5f)
+                ? ("Penalty foul by " + p1 + " on " + p2)
+                : ("Foul by " + p1 + " on " + p2);
+        case fm::EventType::YellowCard:
+            return (evt.xg_value >= 1.5f)
+                ? ("Second yellow card for " + p1)
+                : ("Yellow card for " + p1);
+        case fm::EventType::RedCard:
+            return (evt.xg_value >= 0.5f)
+                ? ("RED CARD! " + p1 + " sent off")
+                : ("RED CARD (2nd yellow)! " + p1 + " sent off");
+        case fm::EventType::PenaltyAwarded:
+            return "PENALTY awarded! Taker: " + p1;
+        case fm::EventType::FreeKick:
+            return "Free kick for " + std::string((evt.primary_slot >= 0 && evt.primary_slot < 11) ? "Home" : "Away")
+                + " (" + p1 + ")";
         case fm::EventType::RestartRelease:
             return (evt.xg_value >= 0.5f)
                 ? ("Throw-in taken by " + p1 + " to " + p2)

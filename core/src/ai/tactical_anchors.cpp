@@ -81,7 +81,7 @@ Vec2 compute_dynamic_anchor(const TacticalConfig& tactics,
                             float attack_dir,
                             RoleId role,
                             TeamPhase phase) {
-    const uint8_t norm_idx = player_slot % 11;
+    const uint8_t norm_idx = (role == RoleId::Goalkeeper) ? 0u : static_cast<uint8_t>(player_slot % 11);
     const auto& norm = tactics.base_anchors_norm[norm_idx];
 
     // Base pitch anchor (mirrored by attack_dir so norm.x=0 is always own goal side)
@@ -177,6 +177,41 @@ Vec2 compute_dynamic_anchor(const TacticalConfig& tactics,
     final_y = std::clamp(final_y, -Pitch::HALF_WIDTH + PITCH_BOUND_MARGIN_M, Pitch::HALF_WIDTH - PITCH_BOUND_MARGIN_M);
 
     return Vec2{final_x, final_y};
+}
+
+Vec2 adjust_anchor_for_dismissals(const Vec2& anchor,
+                                  const MatchState& state,
+                                  uint8_t team_id,
+                                  RoleId role,
+                                  bool in_possession,
+                                  float attack_dir) {
+    if (role == RoleId::Goalkeeper) {
+        return anchor;
+    }
+    const std::size_t start = (team_id == 0) ? 0u : 11u;
+    int dismissed_count = 0;
+    for (std::size_t i = start; i < start + 11u; ++i) {
+        if (state.players[i].sent_off) {
+            dismissed_count++;
+        }
+    }
+    if (dismissed_count == 0) {
+        return anchor;
+    }
+
+    const float scale = static_cast<float>(std::min(dismissed_count, 3));
+    Vec2 adjusted = anchor;
+    // Compact central lanes when down a player (10-man block)
+    adjusted.y *= in_possession ? (1.0f - 0.06f * scale) : (1.0f - 0.12f * scale);
+    if (role == RoleId::Forward || role == RoleId::Winger) {
+        adjusted.x -= attack_dir * (in_possession ? (3.0f * scale) : (6.5f * scale));
+    } else if (role == RoleId::Midfielder && !in_possession) {
+        adjusted.x -= attack_dir * (2.5f * scale);
+    }
+
+    adjusted.x = std::clamp(adjusted.x, -Pitch::HALF_LENGTH + PITCH_BOUND_MARGIN_M, Pitch::HALF_LENGTH - PITCH_BOUND_MARGIN_M);
+    adjusted.y = std::clamp(adjusted.y, -Pitch::HALF_WIDTH + PITCH_BOUND_MARGIN_M, Pitch::HALF_WIDTH - PITCH_BOUND_MARGIN_M);
+    return adjusted;
 }
 
 } // namespace AI

@@ -37,6 +37,12 @@ const EVT_OWN_GOAL: int = 18
 const EVT_SHOT_BLOCKED: int = 19
 const EVT_RESTART_RELEASE: int = 20
 const EVT_WOODWORK_HIT: int = 21
+const EVT_OFFSIDE: int = 22
+const EVT_FOUL: int = 23
+const EVT_YELLOW_CARD: int = 24
+const EVT_RED_CARD: int = 25
+const EVT_PENALTY_AWARDED: int = 26
+const EVT_FREE_KICK: int = 27
 
 const PASS_LEAD_TICKS: int = 4
 const SHOT_LEAD_TICKS: int = 5
@@ -178,6 +184,76 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				"fx_kind": &"flag",
 				"fx_pos": Vector3(loc_x, 0.0, -loc_y),
 			})
+			continue
+		elif evt_type == EVT_OFFSIDE:
+			atmosphere_triggers.append({
+				"trigger_tick": evt_frame,
+				"event_tick": evt_tick,
+				"event_type": evt_type,
+				"slot": primary_slot,
+				"crowd_intensity": 0.28,
+				"crowd_duration": 1.2,
+				"celebrate_cam": false,
+				"fx_kind": &"flag",
+				"fx_pos": Vector3(loc_x, 0.0, -loc_y),
+			})
+			continue
+		elif evt_type == EVT_FOUL:
+			if secondary_slot >= 0 and secondary_slot < 22:
+				triggers.append({
+					"trigger_tick": evt_frame + 1,
+					"event_tick": evt_tick,
+					"event_type": evt_type,
+					"slot": secondary_slot,
+					"secondary_slot": primary_slot,
+					"action": &"Trip",
+					"essential": false,
+				})
+			atmosphere_triggers.append({
+				"trigger_tick": evt_frame,
+				"event_tick": evt_tick,
+				"event_type": evt_type,
+				"slot": primary_slot,
+				"crowd_intensity": 0.35,
+				"crowd_duration": 1.2,
+				"celebrate_cam": false,
+				"fx_kind": &"flag",
+				"fx_pos": Vector3(loc_x, 0.0, -loc_y),
+			})
+			continue
+		elif evt_type == EVT_YELLOW_CARD or evt_type == EVT_RED_CARD:
+			atmosphere_triggers.append({
+				"trigger_tick": evt_frame,
+				"event_tick": evt_tick,
+				"event_type": evt_type,
+				"slot": primary_slot,
+				"crowd_intensity": 0.78 if evt_type == EVT_RED_CARD else 0.50,
+				"crowd_duration": 2.2 if evt_type == EVT_RED_CARD else 1.4,
+				"celebrate_cam": false,
+			})
+			continue
+		elif evt_type == EVT_PENALTY_AWARDED:
+			atmosphere_triggers.append({
+				"trigger_tick": evt_frame,
+				"event_tick": evt_tick,
+				"event_type": evt_type,
+				"slot": primary_slot,
+				"crowd_intensity": 0.82,
+				"crowd_duration": 2.4,
+				"celebrate_cam": false,
+			})
+			continue
+		elif evt_type == EVT_FREE_KICK:
+			if absf(loc_x) >= 20.0:
+				atmosphere_triggers.append({
+					"trigger_tick": evt_frame,
+					"event_tick": evt_tick,
+					"event_type": evt_type,
+					"slot": primary_slot,
+					"crowd_intensity": 0.35,
+					"crowd_duration": 1.2,
+					"celebrate_cam": false,
+				})
 			continue
 
 		if evt_type == EVT_SHOT_ON_TARGET:

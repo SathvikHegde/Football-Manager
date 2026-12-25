@@ -58,9 +58,28 @@ float compute_save_margin(const MatchState& state, uint8_t gk_slot, const Vec3& 
     const float d_dive = std::sqrt(dy * dy + dz * dz);
     const float d_shot = std::max((arrival_pos - origin).length(), 1.0f);
     const float t_flight = d_shot / shot_speed; // Exact 1.00x t_flight
-    const float t_react = GK_REACT_TIME_BASE_S - GK_REACT_TIME_POS_SCALE_S * gk.attrs.norm(gk.attrs.positioning);
     const float standing_arm_span = GK_STANDING_ARM_SPAN_BASE_M + GK_STANDING_ARM_SPAN_POS_SCALE_M * gk.attrs.norm(gk.attrs.positioning);
     const float dive_speed = GK_DIVE_SPEED_BASE_MS + GK_DIVE_SPEED_ACCEL_SCALE_MS * gk.attrs.norm(gk.attrs.acceleration);
+
+    // Stage 5C: Penalty dive-direction guess model
+    if (state.penalty_in_flight) {
+        const int8_t ball_side = (shot_target.y > 0.35f) ? int8_t{1} : ((shot_target.y < -0.35f) ? int8_t{-1} : int8_t{0});
+        if (state.penalty_gk_guess == 0) {
+            return (standing_arm_span + 0.08f) - d_dive; // Held center (no dive)
+        }
+        if (ball_side != 0 && state.penalty_gk_guess != ball_side) {
+            return -1.0f; // Committed to wrong side
+        }
+        if (ball_side == 0) {
+            return 0.85f - d_dive; // Trailing leg/body chance on central penalty
+        }
+        // Guessed correct side: anticipated dive off the line at exact 1.00x flight time
+        const float t_react_pen = 0.22f - 0.08f * gk.attrs.norm(gk.attrs.positioning);
+        const float pen_reach = standing_arm_span + std::max(0.0f, t_flight - t_react_pen) * dive_speed;
+        return pen_reach - d_dive;
+    }
+
+    const float t_react = GK_REACT_TIME_BASE_S - GK_REACT_TIME_POS_SCALE_S * gk.attrs.norm(gk.attrs.positioning);
     const float reach = standing_arm_span + std::max(0.0f, t_flight - t_react) * dive_speed;
 
     return reach - d_dive;
@@ -83,6 +102,24 @@ void update_goalkeeper_position(MatchState& state, uint8_t gk_slot) {
 
     const Vec2 ball_2d{state.ball.position.x, state.ball.position.y};
 
+    // Stage 5C: Penalty & Free-Kick defensive positioning
+    if (state.play_state == PlayState::Penalty && state.restart_team != static_cast<int8_t>(team_id)) {
+        gk.move_target = Vec2{own_goal_x + attack_dir * 0.25f, 0.0f};
+        gk.facing_rad = (attack_dir > 0.0f) ? 0.0f : fm::math::PI;
+        gk.current_action = ActionType::Idle;
+        return;
+    }
+    if (state.play_state == PlayState::FreeKick && state.free_kick_direct &&
+        state.restart_team != static_cast<int8_t>(team_id)) {
+        const float dist_fk = (state.restart_spot - Vec2{own_goal_x, 0.0f}).length();
+        if (dist_fk >= 16.5f && dist_fk <= 32.0f && fm::math::fabs(state.restart_spot.y) <= 22.0f) {
+            const float wall_side = (state.restart_spot.y >= 0.0f) ? 1.0f : -1.0f;
+            gk.move_target = Vec2{own_goal_x + attack_dir * 1.1f, -wall_side * 1.25f};
+            gk.current_action = ActionType::Move;
+            return;
+        }
+    }
+
     // Intercept intentional backpasses cleanly so they don't roll into own goal
     if (!state.shot_active && state.ball.owner_slot == -1 &&
         state.pass_target_slot == static_cast<int8_t>(gk_slot)) {
@@ -100,12 +137,18 @@ void update_goalkeeper_position(MatchState& state, uint8_t gk_slot) {
         return;
     }
 
-    // React to an incoming shot headed toward own goal after reaction delay
+    // React to an incoming shot headed toward own goal after reaction delay (or immediate dive guess on penalty)
     if (state.shot_active && state.shot_shooter_slot >= 0) {
         const uint8_t shooter_team = state.players[static_cast<std::size_t>(state.shot_shooter_slot)].team_id;
         if (shooter_team != team_id) {
             const float toward_goal_vel = state.ball.velocity.x * (-attack_dir);
             if (toward_goal_vel > 2.0f) {
+                if (state.penalty_in_flight) {
+                    const float target_y = static_cast<float>(state.penalty_gk_guess) * 2.5f;
+                    gk.move_target = Vec2{own_goal_x + attack_dir * 0.55f, target_y};
+                    gk.current_action = (state.penalty_gk_guess == 0) ? ActionType::Idle : ActionType::Save;
+                    return;
+                }
                 const float elapsed_s = (state.tick >= state.shot_fired_tick)
                     ? static_cast<float>(state.tick - state.shot_fired_tick) * Pitch::DT
                     : 0.0f;
@@ -128,10 +171,12 @@ void update_goalkeeper_position(MatchState& state, uint8_t gk_slot) {
         Pitch::is_in_own_penalty_area(ball_2d, team_id, state.half)) {
         const float gk_dist_sq = (ball_2d - gk.position).length_sq();
         bool teammate_closer = false;
-        const int8_t start = (team_id == 0) ? 1 : 12;
-        const int8_t end = (team_id == 0) ? 10 : 21;
-        for (int8_t i = start; i <= end; ++i) {
-            const float d2 = (ball_2d - state.players[static_cast<std::size_t>(i)].position).length_sq();
+        const int8_t start = (team_id == 0) ? 0 : 11;
+        for (int8_t i = start; i < start + 11; ++i) {
+            if (i == static_cast<int8_t>(gk_slot)) continue;
+            const auto& mate = state.players[static_cast<std::size_t>(i)];
+            if (mate.sent_off) continue;
+            const float d2 = (ball_2d - mate.position).length_sq();
             if (d2 + GK_SWEEP_MATE_MARGIN_SQ < gk_dist_sq) {
                 teammate_closer = true;
                 break;
@@ -219,12 +264,14 @@ bool resolve_shot_intercept(MatchState& state, uint8_t gk_slot, std::vector<Matc
     events.push_back(save_evt);
 
     state.shot_active = false;
+    state.penalty_in_flight = false;
     state.open_play_pass_active = false;
     state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
     gk.current_action = ActionType::Save;
 
     if (margin > GK_CATCH_MARGIN_MIN_M && state.ball.position.z < GK_CATCH_MAX_Z_M) {
-        // Comfortable catch
+        // Comfortable catch (deliberate possession resets pending offside)
+        state.offside_snapshot = OffsideSnapshot{};
         state.ball.owner_slot = static_cast<int8_t>(gk_slot);
         state.ball.last_touch_slot = static_cast<int8_t>(gk_slot);
         state.ball.last_touch_team = static_cast<int8_t>(gk.team_id);

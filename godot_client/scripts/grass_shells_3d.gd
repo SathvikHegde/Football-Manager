@@ -111,7 +111,7 @@ func update_entities(ball_xz: Vector3, ball_height: float, player_nodes: Array, 
 	var dists: Array[Dictionary] = []
 	for i in range(player_nodes.size()):
 		var pn := player_nodes[i] as Node3D
-		if not pn:
+		if not pn or not pn.visible:
 			continue
 		var d2 := pn.position.distance_squared_to(cam_pos)
 		dists.append({"d2": d2, "p": pn.position})

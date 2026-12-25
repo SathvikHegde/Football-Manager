@@ -236,7 +236,8 @@ func update_officials(
 	if officials_level >= 2 and linesmen.size() >= 2:
 		var sorted_x: Array[float] = []
 		for p in player_positions_3d:
-			sorted_x.append(p.x)
+			if absf(p.z) <= 35.6:
+				sorted_x.append(p.x)
 		sorted_x.sort()
 
 		var west_line_x := sorted_x[1] if sorted_x.size() >= 2 else -18.0

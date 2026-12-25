@@ -16,6 +16,7 @@ namespace Pitch {
     constexpr float PENALTY_AREA_LENGTH = 16.5f;
     constexpr float PENALTY_AREA_WIDTH = 40.32f;
     constexpr float HALF_PENALTY_AREA_WIDTH = 20.16f;
+    constexpr float PENALTY_SPOT_DIST = 11.0f;
     constexpr float CENTER_CIRCLE_RADIUS = 9.15f;
     constexpr float DT = 0.05f; // 20 Hz
     constexpr uint32_t TICKS_PER_HALF = 54000;

@@ -40,6 +40,8 @@ var facing_arr: Array[float] = []
 var stamina_arr: Array[float] = []
 var speed_arr: Array[float] = []
 var vel_arr: Array[Vector3] = []
+var sent_off_arr: Array[bool] = []
+var red_card_events: Array[Vector2i] = []
 
 func _init() -> void:
 	pos_arr.resize(22)
@@ -47,12 +49,14 @@ func _init() -> void:
 	stamina_arr.resize(22)
 	speed_arr.resize(22)
 	vel_arr.resize(22)
+	sent_off_arr.resize(22)
 	for i in range(22):
 		pos_arr[i] = Vector2.ZERO
 		facing_arr[i] = 0.0
 		stamina_arr[i] = 1.0
 		speed_arr[i] = 0.0
 		vel_arr[i] = Vector3.ZERO
+		sent_off_arr[i] = false
 
 func setup(
 	p_view_2d: Node2D,
@@ -193,6 +197,7 @@ func run_new_match(seed: int) -> void:
 	if pitch_3d:
 		pitch_3d.refresh_events(bridge)
 		pitch_3d.reset_motion_state(0)
+	_refresh_red_card_events()
 
 	var meta: Dictionary = bridge.get_match_metadata()
 	print("[GDExtension] Simulated 90m match (seed=%d, ticks=%d, checkpoints=%d, final=%d-%d, time=%.1f ms)" % [
@@ -313,6 +318,7 @@ func apply_rollback(team_id: int, formation_id: int, def_line: float, pressing: 
 	if pitch_3d:
 		pitch_3d.refresh_events(bridge)
 		pitch_3d.reset_motion_state(target_tick)
+	_refresh_red_card_events()
 	if match_hud:
 		match_hud.setup_events(bridge.get_match_events())
 
@@ -391,6 +397,21 @@ func toggle_intro_flyover() -> bool:
 func is_intro_flyover_enabled() -> bool:
 	return pitch_3d.is_intro_flyover_enabled() if pitch_3d else true
 
+func _refresh_red_card_events() -> void:
+	red_card_events.clear()
+	if not bridge or not bridge.has_method("get_events_packed"):
+		return
+	var packed: PackedFloat32Array = bridge.get_events_packed()
+	var count: int = packed.size() / 6
+	for i in range(count):
+		var base := i * 6
+		var etype := int(round(packed[base + 1]))
+		if etype == 25: # EVT_RED_CARD
+			var etick := maxi(0, int(round(packed[base + 0])) - 1)
+			var slot := int(round(packed[base + 2]))
+			if slot >= 0 and slot < 22:
+				red_card_events.append(Vector2i(etick, slot))
+
 func _update_views_for_frame(frame_val: float, force_discontinuous: bool, speed_override: float = -1.0, is_replay_pass: bool = false) -> void:
 	if total_frames <= 0 or not bridge:
 		return
@@ -462,8 +483,14 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool, speed_
 	var hud_state: Dictionary = bridge.get_tick_hud_state(t_floor)
 	var play_state_id: int = int(hud_state.get("play_state", 1))
 
+	for i in range(22):
+		sent_off_arr[i] = false
+	for rc in red_card_events:
+		if rc.x <= t_floor and rc.y >= 0 and rc.y < 22:
+			sent_off_arr[rc.y] = true
+
 	if pitch_2d and not is_replay_pass:
-		pitch_2d.update_frame_data(t_floor, ball_result, ball_owner, pos_arr, facing_arr, stamina_arr)
+		pitch_2d.update_frame_data(t_floor, ball_result, ball_owner, pos_arr, facing_arr, stamina_arr, sent_off_arr)
 
 	if pitch_3d:
 		pitch_3d.update_frame_data(
@@ -481,7 +508,8 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool, speed_
 			play_state_id,
 			ball_speed,
 			vel_arr,
-			is_replay_pass
+			is_replay_pass,
+			sent_off_arr
 		)
 		if pitch_3d.has_method("update_scoreboard"):
 			pitch_3d.update_scoreboard(

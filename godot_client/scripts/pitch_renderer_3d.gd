@@ -396,7 +396,8 @@ func update_frame_data(
 	p_play_state: int = 1,
 	p_ball_speed: float = 0.0,
 	p_velocities: Array[Vector3] = [],
-	p_is_replay_pass: bool = false
+	p_is_replay_pass: bool = false,
+	p_sent_off: Array[bool] = []
 ) -> void:
 	last_playback_speed = p_playback_speed
 	last_is_playing = p_is_playing
@@ -440,10 +441,15 @@ func update_frame_data(
 	var has_vels := (p_velocities.size() >= 22)
 	var pos_3d_list: Array[Vector3] = []
 	pos_3d_list.resize(22)
+	var has_sent_off := (p_sent_off.size() >= 22)
 	for i in range(min(22, player_nodes.size())):
 		var p_3d := Vector3(p_positions[i].x, 0.0, -p_positions[i].y)
 		pos_3d_list[i] = p_3d
 		var p_node := player_nodes[i]
+		var is_off := has_sent_off and p_sent_off[i]
+		p_node.visible = not is_off
+		if is_off:
+			continue
 		var inst_speed := p_speeds[i] if has_speeds else -1.0
 		var vel_3d := p_velocities[i] if has_vels else Vector3.INF
 		p_node.update_motion(

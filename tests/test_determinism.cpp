@@ -196,5 +196,5 @@ TEST_CASE("Phase R3 - Cross-OS FNV-1a Match Recording Hash (2400 Ticks, 0xDEADBE
 
     std::cout << "  [Cross-OS FNV-1a Hash] 2400 ticks (0xDEADBEEF): 0x"
               << std::hex << std::setw(16) << std::setfill('0') << hash << std::dec << "\n";
-    REQUIRE(hash == 0xdbf47d617eee0ecdULL);
+    REQUIRE(hash == 0x58a678bd2b2cf965ULL);
 }

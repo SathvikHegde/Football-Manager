@@ -35,6 +35,10 @@ struct PlayerAgent {
     int8_t action_target_slot{-1};
     Vec2 action_target_pos{0.0f, 0.0f};
 
+    // Stage 5C: Match discipline & dismissal state
+    uint8_t yellow_cards{0};
+    bool sent_off{false};
+
     [[nodiscard]] constexpr bool operator==(const PlayerAgent& o) const = default;
 };
 

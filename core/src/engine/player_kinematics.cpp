@@ -77,8 +77,10 @@ void apply_soft_separation(std::array<PlayerAgent, 22>& players, int8_t pinned_s
 
     for (std::size_t i = 0; i < players.size(); ++i) {
         const auto& a = players[i];
+        if (a.sent_off) continue;
         for (std::size_t j = i + 1; j < players.size(); ++j) {
             const auto& b = players[j];
+            if (b.sent_off) continue;
             const Vec2 diff = b.position - a.position;
             const float dist_sq = diff.length_sq();
             if (dist_sq >= min_dist_sq) {

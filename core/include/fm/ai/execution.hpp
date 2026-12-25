@@ -16,6 +16,10 @@ namespace AI {
 
 void execute_action(MatchState& state, uint8_t player_index);
 void execute_action(MatchState& state, uint8_t player_index, std::vector<MatchEvent>& events);
+void execute_set_piece_shot(MatchState& state,
+                            uint8_t taker_slot,
+                            bool is_penalty,
+                            std::vector<MatchEvent>& events);
 
 } // namespace AI
 } // namespace fm

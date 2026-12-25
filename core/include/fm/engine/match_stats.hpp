@@ -155,6 +155,10 @@ private:
     int8_t last_seq_team_{-1};
     int8_t corner_team_{-1};
     uint32_t corner_tick_{0};
+    int8_t fk_team_{-1};
+    uint32_t fk_tick_{0};
+    int8_t pen_team_{-1};
+    uint32_t pen_tick_{0};
     std::array<RoleId, 22> slot_roles_{};
 
     void accumulate_events_impl(const std::vector<MatchEvent>& events, const MatchState* state) noexcept;

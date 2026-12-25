@@ -622,13 +622,18 @@ void print_batch_summary(const BatchConfig& config, const BatchResult& result) {
               << "DT=" << agg.phase_pct[3] << "%)\n";
     if (agg.fouls_per_match > 0.0 || agg.offsides_per_match > 0.0 ||
         agg.aerial_duels_per_match > 0.0 || agg.subs_per_match > 0.0) {
+        const double pen_pct = (agg.penalties_per_match > 1e-6)
+            ? (100.0 * agg.penalties_scored_per_match / agg.penalties_per_match)
+            : 0.0;
         std::cout << std::setprecision(2);
         std::cout << " Laws & Subs (/m):  Fouls=" << agg.fouls_per_match
                   << " | YC=" << agg.yellow_cards_per_match
                   << " | RC=" << agg.red_cards_per_match
                   << " | Off=" << agg.offsides_per_match
+                  << " | FK=" << agg.free_kicks_per_match
                   << " | Pen=" << agg.penalties_per_match
-                  << " (" << agg.penalties_scored_per_match << "g)"
+                  << " (" << std::setprecision(1) << pen_pct << "%)"
+                  << std::setprecision(2)
                   << " | Aerial=" << agg.aerial_duels_per_match
                   << " | Subs=" << agg.subs_per_match << "\n";
     }

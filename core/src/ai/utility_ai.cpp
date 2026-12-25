@@ -1,6 +1,7 @@
 #include "fm/ai/utility_ai.hpp"
 #include "fm/ai/tactical_anchors.hpp"
 #include "fm/engine/pitch.hpp"
+#include "fm/engine/rules.hpp"
 #include "fm/math/det_math.hpp"
 #include <algorithm>
 
@@ -157,7 +158,9 @@ float nearest_opponent_distance(const MatchState& state, uint8_t team_id, const 
     uint8_t best_slot = static_cast<uint8_t>(opp_start);
 
     for (int8_t i = opp_start; i < opp_start + 11; ++i) {
-        const float d = (state.players[static_cast<std::size_t>(i)].position - pt).length();
+        const auto& opp = state.players[static_cast<std::size_t>(i)];
+        if (opp.sent_off) continue;
+        const float d = (opp.position - pt).length();
         if (d < min_dist) {
             min_dist = d;
             best_slot = static_cast<uint8_t>(i);
@@ -206,7 +209,7 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
         float u_shoot = 0.0f;
         const Vec2 target_goal{Pitch::target_goal_x(team_id, state.half), 0.0f};
         const float dist_to_goal = (target_goal - player.position).length();
-        const uint8_t opp_gk_slot = (team_id == 0) ? 11 : 0;
+        const uint8_t opp_gk_slot = state.gk_slot(static_cast<uint8_t>(1 - team_id));
         const bool opp_gk_in_pos = (state.players[opp_gk_slot].position - target_goal).length() < SHOOT_GK_HOME_DIST_M;
         const int8_t opp_start = (team_id == 0) ? 11 : 0;
 
@@ -227,6 +230,7 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
             for (int8_t o = opp_start; o < opp_start + 11; ++o) {
                 if (o == static_cast<int8_t>(opp_gk_slot)) continue;
                 const auto& opp = state.players[static_cast<std::size_t>(o)];
+                if (opp.sent_off) continue;
                 const float along = (opp.position - player.position).dot(shot_vec) / shot_len_sq;
                 if (along <= 0.0f || along >= 1.02f) continue;
                 const float d_seg = point_to_segment_distance(opp.position, player.position, target_goal);
@@ -258,10 +262,14 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
         // Neutral risk tolerance (1.0) at directness=0.5; stricter short-play, bolder direct play
         const float risk_tol_scale = 1.0f - 0.18f * direct_delta;
         const float risky_lane_mult = PASS_RISKY_LANE_MULT_SHORT + PASS_RISKY_LANE_MULT_DIRECT_BONUS * directness;
+        const float second_last_opp_att_x = MatchRules::second_last_opponent_att_x(state, team_id);
+        const float offside_line_att = std::max(0.0f, std::max(player.position.x * attack_dir, second_last_opp_att_x));
+        const float passer_offside_awareness = 0.5f * (player.attrs.norm(player.attrs.vision) + player.attrs.norm(player.attrs.decisions));
 
         for (int8_t j = mate_start; j < mate_start + 11; ++j) {
             if (j == static_cast<int8_t>(player_index)) continue;
             const auto& mate = state.players[static_cast<std::size_t>(j)];
+            if (mate.sent_off) continue;
             const float dist = (mate.position - player.position).length();
             if (dist < PASS_MIN_DIST_M || dist > vision_max_dist) continue;
 
@@ -270,6 +278,7 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
             const float pass_len_sq = std::max(pass_vec.length_sq(), 1e-4f);
             for (int8_t o = opp_start; o < opp_start + 11; ++o) {
                 const auto& opp = state.players[static_cast<std::size_t>(o)];
+                if (opp.sent_off) continue;
                 const float along = (opp.position - player.position).dot(pass_vec) / pass_len_sq;
                 if (along <= -0.05f || along >= 1.08f) continue;
 
@@ -342,6 +351,12 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
                 }
             }
 
+            // Stage 5C: Discourage passing to offside teammates scaled by vision/decisions
+            if (mate.position.x * attack_dir > offside_line_att + 0.05f) {
+                const float offside_mult = 0.28f + 0.56f * (1.0f - passer_offside_awareness);
+                pass_score *= offside_mult;
+            }
+
             if (pass_score > best_pass_score) {
                 best_pass_score = pass_score;
                 best_pass_slot = j;
@@ -353,7 +368,9 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
             float fallback_best = 1e9f;
             for (int8_t j = mate_start; j < mate_start + 11; ++j) {
                 if (j == static_cast<int8_t>(player_index)) continue;
-                const float d = (state.players[static_cast<std::size_t>(j)].position - player.position).length();
+                const auto& mate = state.players[static_cast<std::size_t>(j)];
+                if (mate.sent_off) continue;
+                const float d = (mate.position - player.position).length();
                 if (d < fallback_best) {
                     fallback_best = d;
                     best_pass_slot = j;
@@ -387,8 +404,10 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
 
                 float min_corridor = 1e9f;
                 for (int8_t o = opp_start; o < opp_start + 11; ++o) {
+                    const auto& opp = state.players[static_cast<std::size_t>(o)];
+                    if (opp.sent_off) continue;
                     const float d_seg = point_to_segment_distance(
-                        state.players[static_cast<std::size_t>(o)].position,
+                        opp.position,
                         player.position,
                         ray_end);
                     if (d_seg < min_corridor) min_corridor = d_seg;
@@ -500,8 +519,9 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
         (state.ball.owner_slot >= 0 && ((state.ball.owner_slot < 11) ? 0 : 1) == team_id) ||
         (state.ball.owner_slot == -1 && state.ball.last_touch_team == static_cast<int8_t>(team_id));
 
-    const Vec2 anchor = compute_dynamic_anchor(
+    const Vec2 raw_anchor = compute_dynamic_anchor(
         tactics, player.slot_index, ball_2d, team_in_possession, attack_dir, player.role, phase);
+    const Vec2 anchor = adjust_anchor_for_dismissals(raw_anchor, state, team_id, player.role, team_in_possession, attack_dir);
 
     // Intended pass receiver tracks incoming pass cleanly toward ball trajectory
     if (state.ball.owner_slot == -1 && !state.shot_active) {
@@ -525,11 +545,12 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
 
         const float my_dist_sq = (player.position - intercept_pt).length_sq();
         int closer_mates = 0;
-        const int8_t mate_start = (team_id == 0) ? 1 : 12;
-        for (int8_t j = mate_start; j < mate_start + 10; ++j) {
-            if (j == static_cast<int8_t>(player_index)) continue;
+        const uint8_t my_gk = state.gk_slot(team_id);
+        const int8_t mate_start = (team_id == 0) ? 0 : 11;
+        for (int8_t j = mate_start; j < mate_start + 11; ++j) {
+            if (j == static_cast<int8_t>(player_index) || j == static_cast<int8_t>(my_gk)) continue;
             const auto& mate = state.players[static_cast<std::size_t>(j)];
-            if (mate.action_cooldown_ticks > 0) continue;
+            if (mate.sent_off || mate.action_cooldown_ticks > 0) continue;
             const float mate_dist_sq = (mate.position - intercept_pt).length_sq();
             const uint8_t mate_local = static_cast<uint8_t>(j % 11);
             if (mate_dist_sq < my_dist_sq || (fm::math::fabs(mate_dist_sq - my_dist_sq) < 0.01f && mate_local < local_slot)) {
@@ -563,10 +584,12 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
 
         int closer_defenders = 0;
         int closer_goal_side = 0;
-        const int8_t mate_start = (team_id == 0) ? 1 : 12;
-        for (int8_t j = mate_start; j < mate_start + 10; ++j) {
-            if (j == static_cast<int8_t>(player_index)) continue;
+        const uint8_t my_gk = state.gk_slot(team_id);
+        const int8_t mate_start = (team_id == 0) ? 0 : 11;
+        for (int8_t j = mate_start; j < mate_start + 11; ++j) {
+            if (j == static_cast<int8_t>(player_index) || j == static_cast<int8_t>(my_gk)) continue;
             const auto& mate = state.players[static_cast<std::size_t>(j)];
+            if (mate.sent_off) continue;
             const float d = (mate.position - carrier.position).length();
             const uint8_t mate_local = static_cast<uint8_t>(j % 11);
             if (d < my_dist || (fm::math::fabs(d - my_dist) < 0.01f && mate_local < local_slot)) {
@@ -640,21 +663,20 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
         }
 
         const float carrier_forward = fm::math::cos(carrier.facing_rad) * attack_dir;
+        const float second_last_opp_att_x = MatchRules::second_last_opponent_att_x(state, team_id);
+        const float offside_line_att = std::max(0.0f, std::max(carrier.position.x * attack_dir, second_last_opp_att_x));
+        const float run_awareness = 0.5f * (player.attrs.norm(player.attrs.decisions) + player.attrs.norm(player.attrs.positioning));
+        // Elite attackers hold cleanly behind the line; lower decisions/positioning drift past slightly
+        const float offside_hover_offset = 1.40f - 1.85f * run_awareness; // +1.40m (low) .. -0.45m (elite)
+
         if (carrier_forward > 0.15f &&
             (player.role == RoleId::Forward || player.role == RoleId::Winger || player.role == RoleId::Midfielder) &&
             player.position.x * attack_dir < 38.0f) {
-            // Respect the opposition back line rather than goal-hanging behind all defenders
-            const int8_t opp_out_start = (team_id == 0) ? 12 : 1;
-            float deepest_opp_att_x = -Pitch::HALF_LENGTH;
-            for (int8_t o = opp_out_start; o < opp_out_start + 10; ++o) {
-                const float ox = state.players[static_cast<std::size_t>(o)].position.x * attack_dir;
-                if (ox > deepest_opp_att_x) deepest_opp_att_x = ox;
-            }
             const float run_depth = FORWARD_RUN_DEPTH_BASE_M + FORWARD_RUN_DEPTH_DIRECT_SPAN_M * directness;
-            const float run_cap_att = std::min(Pitch::HALF_LENGTH - 10.5f, deepest_opp_att_x + 1.2f);
+            const float run_cap_att = std::min(Pitch::HALF_LENGTH - 10.5f, offside_line_att + offside_hover_offset);
             const float desired_att_x = std::min(
                 std::max(anchor.x * attack_dir, carrier.position.x * attack_dir + run_depth),
-                std::max(run_cap_att, carrier.position.x * attack_dir + 2.0f));
+                std::max(run_cap_att, carrier.position.x * attack_dir + 1.5f));
             run_target = Vec2{
                 std::clamp(desired_att_x * attack_dir,
                            -Pitch::HALF_LENGTH + 3.5f, Pitch::HALF_LENGTH - 10.0f),
@@ -665,6 +687,17 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
                 : FORWARD_RUN_ROLE_MID;
             const float transition_run_bonus = (phase == TeamPhase::AttackingTransition) ? FORWARD_RUN_TRANS_BONUS : 0.0f;
             u_forward_run = FORWARD_RUN_BASE + role_affinity + transition_run_bonus + FORWARD_RUN_DIRECT_AFFINITY_SPAN * direct_delta;
+        }
+
+        // Pull lingering attackers back onside when holding possession
+        if (player.position.x * attack_dir > offside_line_att + 0.1f && run_awareness >= 0.35f) {
+            const float safe_att = offside_line_att - 0.65f;
+            if (cover_target.x * attack_dir > safe_att) {
+                cover_target.x = safe_att * attack_dir;
+            }
+            if (support_target.x * attack_dir > safe_att) {
+                support_target.x = safe_att * attack_dir;
+            }
         }
     }
 

@@ -381,3 +381,339 @@ TEST_CASE("Stage 5A - Physical xG Model Geometry, Blockers, GK & Penalty", "[rul
     const float xg_h2 = fm::AI::compute_shot_xg(state, 9, fm::Vec2{-40.0f, -4.0f});
     REQUIRE(std::abs(xg_h1 - xg_h2) < 1e-5f);
 }
+
+TEST_CASE("Stage 5C - Enum Wire Indices Preserved & Appended Strictly", "[rules]") {
+    REQUIRE(static_cast<uint8_t>(fm::EventType::WoodworkHit) == 21);
+    REQUIRE(static_cast<uint8_t>(fm::EventType::Offside) == 22);
+    REQUIRE(static_cast<uint8_t>(fm::EventType::Foul) == 23);
+    REQUIRE(static_cast<uint8_t>(fm::EventType::YellowCard) == 24);
+    REQUIRE(static_cast<uint8_t>(fm::EventType::RedCard) == 25);
+    REQUIRE(static_cast<uint8_t>(fm::EventType::PenaltyAwarded) == 26);
+    REQUIRE(static_cast<uint8_t>(fm::EventType::FreeKick) == 27);
+
+    REQUIRE(static_cast<uint8_t>(fm::PlayState::FullTime) == 7);
+    REQUIRE(static_cast<uint8_t>(fm::PlayState::FreeKick) == 8);
+    REQUIRE(static_cast<uint8_t>(fm::PlayState::Penalty) == 9);
+    REQUIRE(static_cast<uint8_t>(fm::PlayState::OffsideRestart) == 10);
+}
+
+TEST_CASE("Stage 5C - Offside Law Snapshot, Active Involvement & Law 11 Exceptions", "[rules]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    sim.initialize_match(state, 707ULL);
+    state.half = 1;
+    state.play_state = fm::PlayState::OpenPlay;
+
+    for (std::size_t i = 0; i < 22; ++i) {
+        state.players[i].position = fm::Vec2{(i < 11) ? -25.0f : 15.0f, static_cast<float>(i % 5) * 4.0f - 8.0f};
+        state.players[i].velocity = fm::Vec2{0.0f, 0.0f};
+        state.players[i].action_cooldown_ticks = 0;
+        state.players[i].tackle_cooldown_ticks = 0;
+        state.players[i].ball_control_ticks = 0;
+        state.players[i].carry_commit_ticks = 0;
+    }
+    // Away GK at +50.0, Away last outfield CB at +30.0 -> second-last opp = +30.0
+    state.players[11].position = fm::Vec2{50.0f, 0.0f};
+    state.players[12].position = fm::Vec2{30.0f, 0.0f};
+
+    // 1. Forward pass to attacker beyond second-last opponent (+34.0 > +30.0) triggers Offside on receipt
+    state.players[8].position = fm::Vec2{15.0f, 0.0f};  // Home passer
+    state.players[9].position = fm::Vec2{34.0f, 0.0f};  // Home offside striker
+    state.ball.position = fm::Vec3{15.0f, 0.0f, 0.0f};
+    state.ball.prev_position = state.ball.position;
+    state.ball.owner_slot = 8;
+    fm::MatchRules::capture_offside_snapshot(state, 0, 8);
+    REQUIRE(state.offside_snapshot.active);
+    REQUIRE(state.offside_snapshot.flagged[9]);
+
+    state.ball.owner_slot = -1;
+    state.ball.last_touch_slot = 8;
+    state.ball.last_touch_team = 0;
+    state.ball.claim_lock_ticks = 0;
+    state.open_play_pass_active = true;
+    state.pass_target_slot = 9;
+    state.ball.position = fm::Vec3{33.8f, 0.0f, 0.0f};
+    state.ball.prev_position = fm::Vec3{33.4f, 0.0f, 0.0f};
+    state.ball.velocity = fm::Vec3{12.0f, 0.0f, 0.0f};
+
+    sim.step_tick(state);
+    bool found_offside = false;
+    for (const auto& evt : sim.recent_events()) {
+        if (evt.type == fm::EventType::Offside && evt.primary_slot == 9 && evt.secondary_slot == 8) {
+            found_offside = true;
+        }
+    }
+    REQUIRE(found_offside);
+    REQUIRE(state.play_state == fm::PlayState::OffsideRestart);
+    REQUIRE(state.restart_team == 1);
+    REQUIRE_FALSE(state.free_kick_direct);
+
+    // 2. Own-half exception: attacker at -5.0 is NOT offside even if opponents pushed high
+    sim.initialize_match(state, 708ULL);
+    state.half = 1;
+    state.play_state = fm::PlayState::OpenPlay;
+    for (std::size_t i = 11; i < 22; ++i) {
+        state.players[i].position = fm::Vec2{-15.0f, static_cast<float>(i % 5) * 4.0f - 8.0f};
+    }
+    state.players[8].position = fm::Vec2{-25.0f, 0.0f};
+    state.players[9].position = fm::Vec2{-5.0f, 0.0f};
+    state.ball.position = fm::Vec3{-25.0f, 0.0f, 0.0f};
+    fm::MatchRules::capture_offside_snapshot(state, 0, 8);
+    REQUIRE_FALSE(state.offside_snapshot.flagged[9]);
+
+    // 3. Behind-the-ball exception: ball at +35.0, striker at +33.0 behind ball (> +30.0 defender) -> NOT offside
+    state.players[11].position = fm::Vec2{50.0f, 0.0f};
+    state.players[12].position = fm::Vec2{30.0f, 0.0f};
+    state.players[8].position = fm::Vec2{35.0f, 5.0f};
+    state.players[9].position = fm::Vec2{33.0f, -2.0f};
+    state.ball.position = fm::Vec3{35.0f, 5.0f, 0.0f};
+    fm::MatchRules::capture_offside_snapshot(state, 0, 8);
+    REQUIRE_FALSE(state.offside_snapshot.flagged[9]);
+
+    // 4. Law 11 restart exceptions: GoalKick, Corner, ThrowIn clear offside snapshot
+    for (fm::PlayState ps : {fm::PlayState::GoalKick, fm::PlayState::Corner, fm::PlayState::ThrowIn}) {
+        state.play_state = ps;
+        state.restart_team = 0;
+        state.restart_spot = fm::Vec2{0.0f, 34.0f};
+        state.ball.position = fm::Vec3{0.0f, 33.8f, 0.0f};
+        state.restart_taker_slot = 8;
+        state.offside_snapshot.active = true;
+        state.offside_snapshot.flagged[9] = true;
+        state.players[9].position = fm::Vec2{42.0f, 0.0f}; // Deep past all defenders
+        std::vector<fm::MatchEvent> evts;
+        fm::MatchRules::execute_restart(state, evts);
+        REQUIRE_FALSE(state.offside_snapshot.active);
+    }
+}
+
+TEST_CASE("Stage 5C - Rear High-Speed Missed Tackle Triggers Foul, Yellow & Red Cards", "[rules]") {
+    fm::MatchSimulator sim;
+    bool saw_foul = false;
+    bool saw_yellow = false;
+    bool saw_red = false;
+
+    for (uint64_t seed = 1ULL; seed <= 1200ULL && !(saw_foul && saw_yellow && saw_red); ++seed) {
+        fm::MatchState state{};
+        sim.initialize_match(state, seed);
+        state.half = 1;
+        state.play_state = fm::PlayState::OpenPlay;
+
+        for (std::size_t i = 0; i < 22; ++i) {
+            state.players[i].position = fm::Vec2{-40.0f, (i < 11) ? -25.0f : 25.0f};
+            state.players[i].velocity = fm::Vec2{0.0f, 0.0f};
+            state.players[i].action_cooldown_ticks = 0;
+            state.players[i].tackle_cooldown_ticks = 0;
+        }
+        // Home carrier moving +X near halfway line; tired low-tackling Away defender chasing fast from behind
+        auto& carrier = state.players[9];
+        auto& def = state.players[13];
+        carrier.position = fm::Vec2{10.0f, 0.0f};
+        carrier.facing_rad = 0.0f;
+        carrier.velocity = fm::Vec2{0.5f, 0.0f};
+        carrier.attrs.dribbling = 20;
+        carrier.current_action = fm::ActionType::Shield;
+        carrier.ball_control_ticks = 5;
+
+        def.position = fm::Vec2{9.2f, 0.0f};
+        def.facing_rad = 0.0f;
+        def.velocity = fm::Vec2{8.2f, 0.0f}; // Fast closing lunge from behind
+        def.stamina_pct = 0.25f;
+        def.attrs.tackling = 2;
+        def.current_action = fm::ActionType::Tackle;
+        def.yellow_cards = (seed % 2 == 0) ? 1 : 0; // Half already booked so 2nd yellow triggers RedCard
+
+        state.ball.owner_slot = 9;
+        state.ball.position = fm::Vec3{10.5f, 0.0f, 0.0f};
+        state.ball.last_touch_slot = 9;
+        state.ball.last_touch_team = 0;
+
+        sim.step_tick(state);
+        for (const auto& evt : sim.recent_events()) {
+            if (evt.type == fm::EventType::Foul) saw_foul = true;
+            if (evt.type == fm::EventType::YellowCard) saw_yellow = true;
+            if (evt.type == fm::EventType::RedCard) saw_red = true;
+        }
+    }
+
+    REQUIRE(saw_foul);
+    REQUIRE(saw_yellow);
+    REQUIRE(saw_red);
+}
+
+TEST_CASE("Stage 5C - Second Yellow Dismisses Player, GK Swap & 10-Man Anchor Adaptation", "[rules]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    sim.initialize_match(state, 999ULL);
+    state.half = 1;
+    state.play_state = fm::PlayState::OpenPlay;
+
+    // 1. Trigger second yellow dismissal on Away defender (slot 13) via DOGSO/box-free yellow
+    auto& def = state.players[13];
+    def.yellow_cards = 1;
+    def.position = fm::Vec2{20.0f, 0.0f};
+    auto& carrier = state.players[9];
+    carrier.position = fm::Vec2{20.5f, 0.0f};
+    carrier.facing_rad = 0.0f;
+
+    // Force DOGSO check -> outside box straight red vs yellow: keep a covering CB behind so it's yellow
+    state.players[12].position = fm::Vec2{30.0f, 0.0f};
+    bool dismissed = false;
+    for (int trial = 0; trial < 200 && !dismissed; ++trial) {
+        std::vector<fm::MatchEvent> evts;
+        state.players[13].yellow_cards = 1;
+        state.players[13].sent_off = false;
+        state.players[13].position = fm::Vec2{20.0f, 0.0f};
+        fm::MatchRules::award_foul(state, 13, 9, true, 7.0f, evts);
+        bool saw_yc = false;
+        bool saw_rc = false;
+        for (const auto& e : evts) {
+            if (e.type == fm::EventType::YellowCard && e.primary_slot == 13) saw_yc = true;
+            if (e.type == fm::EventType::RedCard && e.primary_slot == 13 && e.xg_value == 0.0f) saw_rc = true;
+        }
+        if (saw_yc && saw_rc) {
+            dismissed = true;
+            REQUIRE(state.players[13].sent_off);
+            REQUIRE(state.players[13].position.y > 35.6f); // Safely parked behind tunnel apron
+        }
+    }
+    REQUIRE(dismissed);
+
+    // 2. Dismissed player is excluded from loose-ball claims and 10-man anchors pull forwards deeper
+    state.play_state = fm::PlayState::OpenPlay;
+    state.ball.owner_slot = -1;
+    state.ball.position = fm::Vec3{state.players[13].position.x, state.players[13].position.y, 0.0f};
+    state.ball.prev_position = state.ball.position;
+    state.ball.velocity = fm::Vec3{0.0f, 0.0f, 0.0f};
+    state.ball.claim_lock_ticks = 0;
+    sim.step_tick(state);
+    REQUIRE(state.ball.owner_slot != 13);
+
+    const fm::Vec2 full_anchor = fm::AI::compute_dynamic_anchor(
+        state.away_tactics, 20, fm::Vec2{0.0f, 0.0f}, false, -1.0f, fm::RoleId::Forward);
+    const fm::Vec2 ten_man_anchor = fm::AI::adjust_anchor_for_dismissals(
+        full_anchor, state, 1, fm::RoleId::Forward, false, -1.0f);
+    // Away attacks -X in half 1, so dropping deeper moves X more positive
+    REQUIRE(ten_man_anchor.x > full_anchor.x + 5.0f);
+
+    // 3. GK dismissal promotes an active outfield teammate so goal is never left empty
+    const uint8_t orig_home_gk = state.home_gk_slot;
+    REQUIRE(orig_home_gk == 0);
+    fm::MatchRules::dismiss_player(state, orig_home_gk);
+    REQUIRE(state.players[orig_home_gk].sent_off);
+    REQUIRE(state.home_gk_slot != orig_home_gk);
+    REQUIRE_FALSE(state.players[state.home_gk_slot].sent_off);
+    REQUIRE(state.players[state.home_gk_slot].role == fm::RoleId::Goalkeeper);
+}
+
+TEST_CASE("Stage 5C - Box Foul Penalty Exclusion & Realistic Batch Conversion (70-82%)", "[rules]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    sim.initialize_match(state, 555ULL);
+    state.half = 1;
+    state.play_state = fm::PlayState::OpenPlay;
+
+    // Place several players inside Away penalty box (+36..+52.5, |y| <= 20.16)
+    state.players[9].position = fm::Vec2{46.0f, 2.0f};
+    state.players[10].position = fm::Vec2{44.0f, -4.0f};
+    state.players[12].position = fm::Vec2{46.5f, 2.2f};
+    state.players[13].position = fm::Vec2{42.0f, 6.0f};
+    state.players[11].position = fm::Vec2{50.0f, 0.0f};
+
+    std::vector<fm::MatchEvent> evts;
+    fm::MatchRules::award_foul(state, 12, 9, false, 3.0f, evts);
+    REQUIRE(state.play_state == fm::PlayState::Penalty);
+    REQUIRE(state.restart_spot.x > 41.4f && state.restart_spot.x < 41.6f);
+    REQUIRE(std::abs(state.restart_spot.y) < 0.01f);
+
+    bool found_pen = false;
+    for (const auto& e : evts) {
+        if (e.type == fm::EventType::PenaltyAwarded) found_pen = true;
+    }
+    REQUIRE(found_pen);
+
+    // Every other player except taker & defending GK must be strictly outside box & 9.15m arc
+    const uint8_t def_gk = state.gk_slot(1);
+    for (std::size_t i = 0; i < 22; ++i) {
+        if (static_cast<int8_t>(i) == state.restart_taker_slot || i == def_gk) continue;
+        const auto& pos = state.players[i].position;
+        REQUIRE_FALSE(fm::Pitch::is_in_own_penalty_area(pos, 1, 1));
+        REQUIRE((pos - state.restart_spot).length() >= 9.15f);
+    }
+
+    // Batch conversion rate over 400 penalties (12 vs 12) must sit within SPEC §5.2 70-82% guardrail
+    int scored = 0;
+    constexpr int TRIALS = 400;
+    for (int t = 0; t < TRIALS; ++t) {
+        fm::MatchState ps{};
+        sim.initialize_match(ps, 10000ULL + static_cast<uint64_t>(t));
+        ps.half = 1;
+        ps.play_state = fm::PlayState::OpenPlay;
+        ps.players[9].position = fm::Vec2{46.0f, 0.0f};
+        ps.players[12].position = fm::Vec2{46.5f, 0.0f};
+        std::vector<fm::MatchEvent> pe;
+        fm::MatchRules::award_foul(ps, 12, 9, false, 2.0f, pe);
+        ps.restart_timer_ticks = 1;
+        const uint8_t init_home = ps.score_home;
+        for (int step = 0; step < 50; ++step) {
+            sim.step_tick(ps);
+            if (ps.score_home > init_home) {
+                scored++;
+                break;
+            }
+            if (!ps.penalty_in_flight && ps.play_state == fm::PlayState::OpenPlay && step > 2) {
+                break; // Saved/parried/rebounded/woodwork
+            }
+            if (ps.play_state == fm::PlayState::GoalKick || ps.play_state == fm::PlayState::Corner) {
+                break;
+            }
+        }
+    }
+    const double rate = static_cast<double>(scored) / static_cast<double>(TRIALS);
+    REQUIRE(rate >= 0.70);
+    REQUIRE(rate <= 0.82);
+}
+
+TEST_CASE("Stage 5C - Shooting-Range Free Kick Forms Wall & Resolves Cleanly", "[rules]") {
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    sim.initialize_match(state, 31415ULL);
+    state.half = 1;
+    state.play_state = fm::PlayState::OpenPlay;
+
+    // Foul 22m straight out from Away goal (+52.5, 0) -> spot at (+30.5, 2.0)
+    state.players[9].position = fm::Vec2{30.5f, 2.0f};
+    state.players[12].position = fm::Vec2{31.0f, 2.0f};
+    state.players[13].position = fm::Vec2{34.0f, 0.0f};
+    state.players[14].position = fm::Vec2{34.5f, -3.0f};
+    state.players[15].position = fm::Vec2{33.0f, 4.0f};
+    state.players[16].position = fm::Vec2{35.0f, 6.0f};
+
+    std::vector<fm::MatchEvent> evts;
+    fm::MatchRules::award_foul(state, 12, 9, false, 2.5f, evts);
+    REQUIRE(state.play_state == fm::PlayState::FreeKick);
+
+    // Step through wall setup and ensure 2-5 defenders align in the wall cone >= 9.15m from spot
+    for (int s = 0; s < 25; ++s) {
+        sim.step_tick(state);
+    }
+    const fm::Vec2 fk_goal{fm::Pitch::target_goal_x(0, 1), 0.0f};
+    const fm::Vec2 to_goal = (fk_goal - state.restart_spot).normalized();
+    int wall_defenders = 0;
+    for (std::size_t i = 12; i < 22; ++i) {
+        const fm::Vec2 rel = state.players[i].move_target - state.restart_spot;
+        const float d = rel.length();
+        if (d >= 9.15f && d <= 10.8f && rel.normalized().dot(to_goal) > 0.80f) {
+            wall_defenders++;
+        }
+    }
+    REQUIRE(wall_defenders >= 2);
+    REQUIRE(wall_defenders <= 5);
+
+    // Continue stepping: free kick must resolve cleanly into OpenPlay/GoalScored/Corner/GoalKick (no deadlock)
+    for (int s = 0; s < 40; ++s) {
+        sim.step_tick(state);
+    }
+    REQUIRE(state.play_state != fm::PlayState::FreeKick);
+    REQUIRE(std::isfinite(state.ball.position.x));
+    REQUIRE(std::isfinite(state.ball.position.y));
+}

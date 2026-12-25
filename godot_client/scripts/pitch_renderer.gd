@@ -33,15 +33,18 @@ var ball_owner: int = -1
 var player_positions: Array[Vector2] = []
 var player_facings: Array[float] = []
 var player_staminas: Array[float] = []
+var player_sent_off: Array[bool] = []
 
 func _init() -> void:
 	player_positions.resize(22)
 	player_facings.resize(22)
 	player_staminas.resize(22)
+	player_sent_off.resize(22)
 	for i in range(22):
 		player_positions[i] = Vector2.ZERO
 		player_facings[i] = 0.0
 		player_staminas[i] = 1.0
+		player_sent_off[i] = false
 
 func _ready() -> void:
 	_update_layout_metrics()
@@ -76,15 +79,18 @@ func update_frame_data(
 	p_ball_owner: int,
 	p_positions: Array[Vector2],
 	p_facings: Array[float],
-	p_staminas: Array[float]
+	p_staminas: Array[float],
+	p_sent_off: Array[bool] = []
 ) -> void:
 	current_tick = p_tick
 	ball_pos = p_ball_pos
 	ball_owner = p_ball_owner
+	var has_sent_off := (p_sent_off.size() >= 22)
 	for i in range(22):
 		player_positions[i] = p_positions[i]
 		player_facings[i] = p_facings[i]
 		player_staminas[i] = p_staminas[i]
+		player_sent_off[i] = p_sent_off[i] if has_sent_off else false
 	queue_redraw()
 
 func _draw() -> void:
@@ -205,6 +211,8 @@ func _draw_players() -> void:
 	var font_size = 9
 
 	for i in range(22):
+		if player_sent_off[i]:
+			continue
 		var p_pos = to_screen(player_positions[i].x, player_positions[i].y)
 		var facing = player_facings[i]
 		var is_home = (i < 11)

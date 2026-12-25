@@ -22,5 +22,12 @@ Vec2 compute_dynamic_anchor(const TacticalConfig& tactics,
                             RoleId role,
                             TeamPhase phase);
 
+Vec2 adjust_anchor_for_dismissals(const Vec2& anchor,
+                                  const MatchState& state,
+                                  uint8_t team_id,
+                                  RoleId role,
+                                  bool in_possession,
+                                  float attack_dir);
+
 } // namespace AI
 } // namespace fm

@@ -18,6 +18,8 @@ std::size_t role_index(RoleId role) noexcept {
 }
 
 constexpr uint32_t CORNER_GOAL_WINDOW_TICKS = 140u; // 7.0 seconds after corner restart
+constexpr uint32_t FK_GOAL_WINDOW_TICKS = 100u;     // 5.0 seconds after direct free kick
+constexpr uint32_t PEN_GOAL_WINDOW_TICKS = 120u;    // 6.0 seconds after penalty award
 
 } // namespace
 
@@ -38,6 +40,10 @@ void MatchStats::reset(const MatchState& state, uint64_t match_seed, uint8_t r_h
     last_seq_team_ = -1;
     corner_team_ = -1;
     corner_tick_ = 0;
+    fk_team_ = -1;
+    fk_tick_ = 0;
+    pen_team_ = -1;
+    pen_tick_ = 0;
     for (std::size_t i = 0; i < 22; ++i) {
         slot_roles_[i] = state.players[i].role;
     }
@@ -85,6 +91,12 @@ void MatchStats::accumulate_tick(const MatchState& state) noexcept {
     if (corner_team_ >= 0 && state.tick > corner_tick_ + CORNER_GOAL_WINDOW_TICKS) {
         corner_team_ = -1;
     }
+    if (fk_team_ >= 0 && state.tick > fk_tick_ + FK_GOAL_WINDOW_TICKS) {
+        fk_team_ = -1;
+    }
+    if (pen_team_ >= 0 && state.tick > pen_tick_ + PEN_GOAL_WINDOW_TICKS) {
+        pen_team_ = -1;
+    }
 }
 
 void MatchStats::accumulate_tick_diagnostics(uint8_t tackle_attempts_home,
@@ -124,6 +136,7 @@ void MatchStats::accumulate_events_impl(const std::vector<MatchEvent>& events, c
                 team.passes_completed++;
                 team.sequence_passes_completed++;
                 rstat.passes_completed++;
+                fk_team_ = -1;
                 break;
             case EventType::PassIntercepted:
                 team.interceptions++;
@@ -131,6 +144,10 @@ void MatchStats::accumulate_events_impl(const std::vector<MatchEvent>& events, c
                 if (corner_team_ >= 0 && corner_team_ != tid) {
                     corner_team_ = -1;
                 }
+                if (fk_team_ >= 0 && fk_team_ != tid) {
+                    fk_team_ = -1;
+                }
+                pen_team_ = -1;
                 break;
             case EventType::TackleWon:
                 team.tackles_won++;
@@ -138,12 +155,20 @@ void MatchStats::accumulate_events_impl(const std::vector<MatchEvent>& events, c
                 if (corner_team_ >= 0 && corner_team_ != tid) {
                     corner_team_ = -1;
                 }
+                if (fk_team_ >= 0 && fk_team_ != tid) {
+                    fk_team_ = -1;
+                }
+                pen_team_ = -1;
                 break;
             case EventType::ShotBlocked:
                 team.shots_blocked++;
+                fk_team_ = -1;
+                pen_team_ = -1;
                 break;
             case EventType::WoodworkHit:
                 team.woodwork_hits++;
+                fk_team_ = -1;
+                pen_team_ = -1;
                 break;
             case EventType::Dribble:
                 team.dribbles++;
@@ -175,20 +200,33 @@ void MatchStats::accumulate_events_impl(const std::vector<MatchEvent>& events, c
                 break;
             case EventType::Save:
                 team.saves++;
+                fk_team_ = -1;
+                pen_team_ = -1;
                 break;
             case EventType::Goal:
                 rstat.goals++;
-                if (corner_team_ == tid && evt.tick >= corner_tick_ &&
-                    evt.tick <= corner_tick_ + CORNER_GOAL_WINDOW_TICKS) {
+                if (pen_team_ == tid && evt.tick >= pen_tick_ &&
+                    evt.tick <= pen_tick_ + PEN_GOAL_WINDOW_TICKS) {
+                    team.goals_penalty++;
+                    team.penalties_scored++;
+                } else if (fk_team_ == tid && evt.tick >= fk_tick_ &&
+                           evt.tick <= fk_tick_ + FK_GOAL_WINDOW_TICKS) {
+                    team.goals_free_kick++;
+                } else if (corner_team_ == tid && evt.tick >= corner_tick_ &&
+                           evt.tick <= corner_tick_ + CORNER_GOAL_WINDOW_TICKS) {
                     team.goals_corner++;
                 } else {
                     team.goals_open_play++;
                 }
                 corner_team_ = -1;
+                fk_team_ = -1;
+                pen_team_ = -1;
                 break;
             case EventType::OwnGoal:
                 team.own_goals_conceded++;
                 corner_team_ = -1;
+                fk_team_ = -1;
+                pen_team_ = -1;
                 break;
             case EventType::OutTouchline:
             case EventType::OutGoalLine:
@@ -198,14 +236,52 @@ void MatchStats::accumulate_events_impl(const std::vector<MatchEvent>& events, c
                 team.corners++;
                 corner_team_ = tid;
                 corner_tick_ = evt.tick;
+                fk_team_ = -1;
+                pen_team_ = -1;
                 break;
             case EventType::ThrowIn:
                 team.throw_ins++;
                 corner_team_ = -1;
+                fk_team_ = -1;
+                pen_team_ = -1;
                 break;
             case EventType::GoalKick:
                 team.goal_kicks++;
                 corner_team_ = -1;
+                fk_team_ = -1;
+                pen_team_ = -1;
+                break;
+            case EventType::Offside:
+                team.offsides++;
+                corner_team_ = -1;
+                fk_team_ = -1;
+                pen_team_ = -1;
+                break;
+            case EventType::Foul:
+                team.fouls_committed++;
+                corner_team_ = -1;
+                fk_team_ = -1;
+                pen_team_ = -1;
+                break;
+            case EventType::YellowCard:
+                team.yellow_cards++;
+                break;
+            case EventType::RedCard:
+                team.red_cards++;
+                break;
+            case EventType::PenaltyAwarded:
+                team.penalties_won++;
+                pen_team_ = tid;
+                pen_tick_ = evt.tick;
+                corner_team_ = -1;
+                fk_team_ = -1;
+                break;
+            case EventType::FreeKick:
+                team.free_kicks++;
+                fk_team_ = tid;
+                fk_tick_ = evt.tick;
+                corner_team_ = -1;
+                pen_team_ = -1;
                 break;
             default:
                 break;
