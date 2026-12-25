@@ -18,6 +18,22 @@ namespace fm {
 
 namespace {
 
+// Stage 5B: Documented pacing, trap-control & tackle cooldown constants
+constexpr float CONTROL_HIGH_SPEED_THRESHOLD_MS = 15.0f;
+constexpr float CONTROL_MID_SPEED_THRESHOLD_MS = 6.0f;
+constexpr float CONTROL_HIGH_SPEED_SPAN_MS = 10.0f;
+constexpr uint16_t CONTROL_MIN_HIGH_SPEED_TICKS = 5u;   // 0.25-0.55s trap dwell on driven >15 m/s passes
+constexpr uint16_t CONTROL_MAX_HIGH_SPEED_TICKS = 11u;
+constexpr uint16_t CONTROL_MIN_MID_SPEED_TICKS = 4u;    // 0.20-0.35s cushioning/scan dwell on normal passes
+constexpr uint16_t CONTROL_MAX_MID_SPEED_TICKS = 7u;
+constexpr float CARRY_INTERRUPT_OPP_DIST_SQ = 3.1f * 3.1f; // Release before defender closes into high-pressure error band
+constexpr float CARRY_INTERRUPT_GOAL_DIST_SQ = 19.5f * 19.5f;
+constexpr float CARRY_INTERRUPT_TARGET_DIST_SQ = 2.0f * 2.0f;
+constexpr float CARRY_INTERRUPT_BOUND_MARGIN_M = 3.0f;
+constexpr uint16_t TACKLE_WIN_COOLDOWN_TICKS = 36u;   // 1.8s per-defender cooldown after winning tackle
+constexpr uint16_t TACKLE_MISS_COOLDOWN_TICKS = 56u;  // 2.8s per-defender cooldown after missing tackle
+constexpr uint16_t TACKLE_MISS_RECOVERY_TICKS = 4u;   // 0.20s unbalanced lunge recovery (brief damp, not long freeze)
+
 void ensure_players_initialized(MatchState& state) {
     // Check if MatchState was default-constructed without initialize_match()
     if (state.players[11].team_id == 1 && state.players[11].slot_index == 11) {
@@ -375,6 +391,7 @@ void MatchSimulator::step_tick(MatchState& state) {
                 step_player_with_bounds(p, target, Pitch::DT, false);
             }
         }
+        PlayerKinematics::apply_soft_separation(state.players, state.restart_taker_slot);
         return;
     }
 
@@ -393,6 +410,24 @@ void MatchSimulator::step_tick(MatchState& state) {
         }
         if (state.players[i].tackle_cooldown_ticks > 0) {
             state.players[i].tackle_cooldown_ticks--;
+        }
+        if (state.players[i].ball_control_ticks > 0) {
+            state.players[i].ball_control_ticks--;
+        } else if (state.players[i].carry_commit_ticks > 0) {
+            // Only burn unpressed carry commitment after trap/control dwell finishes
+            if (state.ball.owner_slot == static_cast<int8_t>(i)) {
+                state.players[i].carry_commit_ticks--;
+            } else {
+                state.players[i].carry_commit_ticks = 0;
+            }
+        }
+        if (state.ball.owner_slot != static_cast<int8_t>(i)) {
+            state.players[i].carry_commit_ticks = 0;
+            state.players[i].shield_hold_ticks = 0;
+        } else if (state.players[i].current_action == ActionType::Shield) {
+            state.players[i].shield_hold_ticks++;
+        } else {
+            state.players[i].shield_hold_ticks = 0;
         }
     }
 
@@ -419,6 +454,32 @@ void MatchSimulator::step_tick(MatchState& state) {
         }
 
         const bool is_owner = (state.ball.owner_slot == static_cast<int8_t>(i));
+        // Stage 5B: While trapping a fast pass or carrying unpressed in open space, avoid instant re-pass ping-pong
+        if (is_owner) {
+            if (p.ball_control_ticks > 0) {
+                continue;
+            }
+            if (p.current_action == ActionType::Dribble && p.carry_commit_ticks > 0 &&
+                state.possession_change_tick != state.tick) {
+                const int8_t opp_start = (p.team_id == 0) ? 11 : 0;
+                float min_opp_sq = 1e9f;
+                for (int8_t o = opp_start; o < opp_start + 11; ++o) {
+                    const float od2 = (state.players[static_cast<std::size_t>(o)].position - p.position).length_sq();
+                    if (od2 < min_opp_sq) min_opp_sq = od2;
+                }
+                const Vec2 target_goal{Pitch::target_goal_x(p.team_id, state.half), 0.0f};
+                const bool near_goal = (target_goal - p.position).length_sq() < CARRY_INTERRUPT_GOAL_DIST_SQ;
+                const bool reached_target = (p.move_target - p.position).length_sq() < CARRY_INTERRUPT_TARGET_DIST_SQ;
+                const bool near_boundary =
+                    fm::math::fabs(p.position.x) > Pitch::HALF_LENGTH - CARRY_INTERRUPT_BOUND_MARGIN_M ||
+                    fm::math::fabs(p.position.y) > Pitch::HALF_WIDTH - CARRY_INTERRUPT_BOUND_MARGIN_M;
+                if (min_opp_sq > CARRY_INTERRUPT_OPP_DIST_SQ && !near_goal && !reached_target && !near_boundary) {
+                    continue;
+                }
+                p.carry_commit_ticks = 0;
+            }
+        }
+
         const bool owner_needs_decision = is_owner &&
             (p.current_action != ActionType::Pass &&
              p.current_action != ActionType::Shoot &&
@@ -428,7 +489,8 @@ void MatchSimulator::step_tick(MatchState& state) {
         const bool loose_near_interrupt = (state.ball.owner_slot == -1) &&
             (((p.position - ball_2d).length_sq() < 100.0f && p.current_action != ActionType::Intercept) ||
              (state.pass_target_slot == static_cast<int8_t>(i)));
-        const bool cadence_tick = ((state.tick + i) % 4 == 0);
+        // Team-symmetric cadence offset (local slot 0..10 rather than raw 0..21)
+        const bool cadence_tick = ((state.tick + (i % 11)) % 4 == 0);
 
         if (cadence_tick || owner_needs_decision || possession_interrupt || loose_near_interrupt) {
             const AI::TeamPhase phase = (p.team_id == 0) ? home_phase : away_phase;
@@ -441,7 +503,7 @@ void MatchSimulator::step_tick(MatchState& state) {
     // =========================================================================
     if (state.ball.owner_slot >= 0 && state.ball.owner_slot < 22) {
         const uint8_t owner = static_cast<uint8_t>(state.ball.owner_slot);
-        if (state.players[owner].action_cooldown_ticks == 0) {
+        if (state.players[owner].action_cooldown_ticks == 0 && state.players[owner].ball_control_ticks == 0) {
             AI::execute_action(state, owner, recent_events_);
         }
     }
@@ -529,6 +591,9 @@ void MatchSimulator::step_tick(MatchState& state) {
         }
     }
 
+    // Stage 5B: Soft pairwise player-to-player separation (anchored GKs avoid goal-line jitter)
+    PlayerKinematics::apply_soft_separation(state.players, -1);
+
     // Contested Tackling (intent, facing/approach angle gate, separate per-defender tackle cooldown)
     if (state.ball.owner_slot >= 0 && state.ball.owner_slot < 22) {
         enum class TackleOutcome : uint8_t { CleanWin, Deflection, Miss }; // Foul added in Stage 5C
@@ -602,10 +667,14 @@ void MatchSimulator::step_tick(MatchState& state) {
                 state.shot_active = false;
                 state.open_play_pass_active = false;
                 state.pass_target_slot = -1;
+                state.last_passer_slot = -1;
+                state.last_pass_received_tick = 0;
                 state.possession_change_tick = state.tick;
 
-                def.tackle_cooldown_ticks = 16;   // 0.8s before next tackle attempt
+                def.tackle_cooldown_ticks = TACKLE_WIN_COOLDOWN_TICKS;
                 carrier.action_cooldown_ticks = 9;  // 0.45s stumble stun
+                carrier.ball_control_ticks = 0;
+                carrier.carry_commit_ticks = 0;
                 carrier.current_action = ActionType::Idle;
 
                 MatchEvent tackle_evt{};
@@ -617,8 +686,8 @@ void MatchSimulator::step_tick(MatchState& state) {
                 recent_events_.push_back(tackle_evt);
             } else {
                 // Brief deceleration/turn recovery instead of freezing beaten defender in Idle for 11 ticks
-                def.tackle_cooldown_ticks = 24;     // 1.2s per-defender tackle cooldown
-                def.action_cooldown_ticks = 6;      // 0.30s unbalanced lunge recovery (down from 11)
+                def.tackle_cooldown_ticks = TACKLE_MISS_COOLDOWN_TICKS;
+                def.action_cooldown_ticks = TACKLE_MISS_RECOVERY_TICKS;
                 def.velocity = def.velocity * 0.35f;
                 def.current_action = ActionType::Move;
             }
@@ -678,10 +747,13 @@ void MatchSimulator::step_tick(MatchState& state) {
 
         if (claimer >= 0) {
             auto& p = state.players[static_cast<std::size_t>(claimer)];
-            if (state.open_play_pass_active &&
-                state.ball.last_touch_team == static_cast<int8_t>(p.team_id) &&
-                state.ball.last_touch_slot >= 0 &&
-                state.ball.last_touch_slot != claimer) {
+            const bool is_pass_completion = state.open_play_pass_active &&
+                                            state.ball.last_touch_team == static_cast<int8_t>(p.team_id) &&
+                                            state.ball.last_touch_slot >= 0 &&
+                                            state.ball.last_touch_slot != claimer;
+            if (is_pass_completion) {
+                state.last_passer_slot = state.ball.last_touch_slot;
+                state.last_pass_received_tick = state.tick;
                 MatchEvent comp_evt{};
                 comp_evt.tick = state.tick;
                 comp_evt.type = EventType::PassComplete;
@@ -692,6 +764,8 @@ void MatchSimulator::step_tick(MatchState& state) {
             } else if (state.open_play_pass_active &&
                        state.ball.last_touch_team >= 0 &&
                        state.ball.last_touch_team != static_cast<int8_t>(p.team_id)) {
+                state.last_passer_slot = -1;
+                state.last_pass_received_tick = 0;
                 MatchEvent int_evt{};
                 int_evt.tick = state.tick;
                 int_evt.type = EventType::PassIntercepted;
@@ -702,9 +776,14 @@ void MatchSimulator::step_tick(MatchState& state) {
                 state.possession_change_tick = state.tick;
             } else if (state.ball.last_touch_team >= 0 &&
                        state.ball.last_touch_team != static_cast<int8_t>(p.team_id)) {
+                state.last_passer_slot = -1;
+                state.last_pass_received_tick = 0;
                 if (p.team_id == 0) tick_diag_.loose_recoveries_home++;
                 else tick_diag_.loose_recoveries_away++;
                 state.possession_change_tick = state.tick;
+            } else {
+                state.last_passer_slot = -1;
+                state.last_pass_received_tick = 0;
             }
 
             state.ball.owner_slot = claimer;
@@ -719,25 +798,67 @@ void MatchSimulator::step_tick(MatchState& state) {
             state.pass_target_slot = -1;
             state.stuck_ball_ticks = 0;
 
-            // Natural first touch: tempo governs whether carrier takes a carry touch or distributes quickly
+            // Natural first touch & trap/control dwell (Stage 5B)
             if (p.role != RoleId::Goalkeeper) {
                 const float adir = Pitch::attack_direction(p.team_id, state.half);
                 const int8_t opp_start = (p.team_id == 0) ? 11 : 0;
                 float min_opp_sq = 1e9f;
+                int8_t nearest_opp_slot = opp_start;
                 for (int8_t o = opp_start; o < opp_start + 11; ++o) {
                     const float od2 = (state.players[static_cast<std::size_t>(o)].position - p.position).length_sq();
-                    if (od2 < min_opp_sq) min_opp_sq = od2;
+                    if (od2 < min_opp_sq) {
+                        min_opp_sq = od2;
+                        nearest_opp_slot = o;
+                    }
                 }
                 const auto& claimer_tactics = (p.team_id == 0) ? state.home_tactics : state.away_tactics;
+                const float control_skill = 0.5f * (p.attrs.norm(p.attrs.dribbling) + p.attrs.norm(p.attrs.decisions));
+                const float tempo_dwell_mult = 1.16f - 0.32f * claimer_tactics.tempo;
+
+                if (ball_speed > CONTROL_HIGH_SPEED_THRESHOLD_MS) {
+                    const float excess = std::clamp((ball_speed - CONTROL_HIGH_SPEED_THRESHOLD_MS) / CONTROL_HIGH_SPEED_SPAN_MS, 0.0f, 1.0f);
+                    const float raw_ticks = (5.8f + 5.2f * excess) * (1.25f - 0.55f * control_skill) * tempo_dwell_mult;
+                    p.ball_control_ticks = static_cast<uint16_t>(std::clamp(
+                        raw_ticks,
+                        static_cast<float>(CONTROL_MIN_HIGH_SPEED_TICKS),
+                        static_cast<float>(CONTROL_MAX_HIGH_SPEED_TICKS)));
+                } else if (ball_speed > CONTROL_MID_SPEED_THRESHOLD_MS) {
+                    const float raw_ticks = (4.2f + 2.4f * (1.0f - control_skill)) * tempo_dwell_mult;
+                    p.ball_control_ticks = static_cast<uint16_t>(std::clamp(
+                        raw_ticks,
+                        static_cast<float>(CONTROL_MIN_MID_SPEED_TICKS),
+                        static_cast<float>(CONTROL_MAX_MID_SPEED_TICKS)));
+                } else {
+                    p.ball_control_ticks = 0;
+                }
+
                 const float auto_carry_clear_sq = 6.25f + 4.0f * claimer_tactics.tempo;
-                if (claimer_tactics.tempo <= 0.78f && min_opp_sq > auto_carry_clear_sq) {
-                    const float carry_dist = std::max(1.5f, 5.0f - 3.0f * claimer_tactics.tempo);
+                if (min_opp_sq > auto_carry_clear_sq && p.position.x * adir < 30.0f) {
+                    const float carry_dist = std::max(4.5f, 12.5f - 4.5f * claimer_tactics.tempo - 2.0f * claimer_tactics.passing_directness);
+                    // Bias initial carry gently away from nearest opponent rather than running blindly into them
+                    Vec2 carry_dir{adir, 0.0f};
+                    if (min_opp_sq < 100.0f) {
+                        const Vec2& nearest_opp_pos = state.players[static_cast<std::size_t>(nearest_opp_slot)].position;
+                        const Vec2 away = (p.position - nearest_opp_pos).normalized();
+                        carry_dir = (Vec2{adir, 0.0f} * 0.72f + away * 0.28f).normalized();
+                    }
                     p.current_action = ActionType::Dribble;
                     p.move_target = Vec2{
-                        std::clamp(p.position.x + adir * carry_dist, -Pitch::HALF_LENGTH + 2.5f, Pitch::HALF_LENGTH - 2.5f),
-                        p.position.y
+                        std::clamp(p.position.x + carry_dir.x * carry_dist, -Pitch::HALF_LENGTH + 2.5f, Pitch::HALF_LENGTH - 2.5f),
+                        std::clamp(p.position.y + carry_dir.y * carry_dist, -Pitch::HALF_WIDTH + 2.5f, Pitch::HALF_WIDTH - 2.5f)
                     };
+                    const float carry_scale = (1.18f - 0.50f * claimer_tactics.tempo) * (1.10f - 0.30f * claimer_tactics.passing_directness);
+                    p.carry_commit_ticks = static_cast<uint16_t>(std::clamp(58.0f * carry_scale, 20.0f, 88.0f));
+                } else {
+                    p.carry_commit_ticks = 0;
+                    if (p.ball_control_ticks > 0) {
+                        p.current_action = ActionType::Dribble;
+                        p.move_target = p.position;
+                    }
                 }
+            } else {
+                p.ball_control_ticks = 0;
+                p.carry_commit_ticks = 0;
             }
             if (state.last_possessing_team != static_cast<int8_t>(p.team_id)) {
                 state.last_possessing_team = static_cast<int8_t>(p.team_id);

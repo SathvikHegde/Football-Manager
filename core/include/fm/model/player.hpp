@@ -25,6 +25,9 @@ struct PlayerAgent {
     ActionType current_action{ActionType::Idle};
     uint16_t action_cooldown_ticks{0};
     uint16_t tackle_cooldown_ticks{0};
+    uint16_t ball_control_ticks{0};  // Trap/control dwell before releasing pass or shot on fast incoming balls
+    uint16_t carry_commit_ticks{0};  // Remaining commitment to an active unpressed carry/dribble phase
+    uint16_t shield_hold_ticks{0};   // Continuous ticks spent shielding (prevents multi-second corner stalls)
     Vec2 move_target{0.0f, 0.0f};
     PlayerAttributes attrs{};
 

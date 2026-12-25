@@ -122,6 +122,8 @@ TEST_CASE("Stage 4 DoD - 200-Match Equal & +4 Lead Statistical Calibration (<30s
     REQUIRE(eq.pass_completion_pct <= 86.0);
     REQUIRE(eq.home_possession_pct >= 48.0);
     REQUIRE(eq.home_possession_pct <= 52.0);
+    REQUIRE(eq.passes_per_match >= 850.0);
+    REQUIRE(eq.passes_per_match <= 1150.0);
 
     fm::cli::BatchConfig lead_cfg = eq_cfg;
     lead_cfg.home_rating = 16;

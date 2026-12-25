@@ -44,6 +44,8 @@ void MatchRules::setup_kickoff(MatchState& state, uint8_t kicking_team) {
     state.shot_fired_tick = 0;
     state.shot_gk_start_pos = Vec2{0.0f, 0.0f};
     state.pass_target_slot = -1;
+    state.last_passer_slot = -1;
+    state.last_pass_received_tick = 0;
     state.last_possessing_team = -1;
     state.possession_change_tick = 0;
     state.stuck_ball_ticks = 0;
@@ -81,6 +83,9 @@ void MatchRules::setup_kickoff(MatchState& state, uint8_t kicking_team) {
         p.facing_rad = (attack_dir > 0.0f) ? 0.0f : 3.14159265f;
         p.current_action = ActionType::Idle;
         p.action_cooldown_ticks = 0;
+        p.ball_control_ticks = 0;
+        p.carry_commit_ticks = 0;
+        p.shield_hold_ticks = 0;
         p.action_target_slot = -1;
     }
 
@@ -224,6 +229,8 @@ void MatchRules::execute_restart(MatchState& state, std::vector<MatchEvent>& eve
     state.shot_active = false;
     state.open_play_pass_active = false;
     state.pass_target_slot = best_target;
+    state.last_passer_slot = -1;
+    state.last_pass_received_tick = 0;
     state.stuck_ball_ticks = 0;
 
     if (prev_state == PlayState::Kickoff) {

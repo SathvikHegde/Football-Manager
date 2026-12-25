@@ -485,6 +485,8 @@ TEST_CASE("Stage 5A - Tackle Intent Gate, Cooldown & Approach Angle Realism", "[
         fm::MatchSimulator sim;
         fm::MatchState state{};
         setup_duel(state, 1001ULL, fm::ActionType::Move, 0.8f, 3.14159265f, 0.0f);
+        // Symmetric cadence offset is (tick + (13 % 11)) % 4: tick 2 -> 3, (3 + 2) % 4 == 1 (off cadence)
+        state.tick = 2;
         sim.step_tick(state);
         REQUIRE(sim.tick_diagnostics().tackle_attempts_away == 0);
         REQUIRE(state.ball.owner_slot == 9);
@@ -500,8 +502,7 @@ TEST_CASE("Stage 5A - Tackle Intent Gate, Cooldown & Approach Angle Realism", "[
             fm::MatchSimulator sim;
             fm::MatchState state{};
             setup_duel(state, 2000ULL + s, fm::ActionType::Tackle, 0.8f, 3.14159265f, 0.0f);
-            // Force slot 13 off cadence tick ((tick+13)%4 != 0; tick becomes 2 -> 15%4=3)
-            state.tick = 1;
+            state.tick = 2;
             sim.step_tick(state);
             REQUIRE(sim.tick_diagnostics().tackle_attempts_away == 1);
             REQUIRE(state.players[13].tackle_cooldown_ticks > 0);
@@ -521,7 +522,7 @@ TEST_CASE("Stage 5A - Tackle Intent Gate, Cooldown & Approach Angle Realism", "[
             fm::MatchSimulator sim;
             fm::MatchState state{};
             setup_duel(state, 2000ULL + s, fm::ActionType::Tackle, -0.8f, 0.0f, 0.0f);
-            state.tick = 1;
+            state.tick = 2;
             sim.step_tick(state);
             REQUIRE(sim.tick_diagnostics().tackle_attempts_away == 1);
             for (const auto& evt : sim.recent_events()) {
@@ -580,5 +581,111 @@ TEST_CASE("Stage 5A - Magnus Curl Sign Symmetry Across Both Halves", "[physics]"
             REQUIRE(lateral_curl * expected_sign > 0.03f);
         }
     }
+}
+
+TEST_CASE("Stage 5B - Soft Player Separation Eliminates Congested Stacking & Anchors GKs", "[physics]") {
+    std::array<fm::PlayerAgent, 22> players{};
+    for (std::size_t i = 0; i < 22; ++i) {
+        players[i].slot_index = static_cast<uint8_t>(i);
+        players[i].team_id = (i < 11) ? 0 : 1;
+        players[i].role = (i == 0 || i == 11) ? fm::RoleId::Goalkeeper : fm::RoleId::Midfielder;
+        players[i].position = fm::Vec2{-40.0f + static_cast<float>(i) * 3.0f, -20.0f};
+    }
+
+    // Stack 6 outfield players in a dense congested clump (including an exact-overlap pair at origin)
+    players[1].position = fm::Vec2{0.0f, 0.0f};
+    players[2].position = fm::Vec2{0.0f, 0.0f};
+    players[3].position = fm::Vec2{0.08f, 0.04f};
+    players[4].position = fm::Vec2{-0.07f, 0.05f};
+    players[5].position = fm::Vec2{0.05f, -0.09f};
+    players[6].position = fm::Vec2{-0.06f, -0.06f};
+    // Place an opposing striker right on top of Home GK on the goal line
+    players[0].position = fm::Vec2{-51.5f, 0.0f};
+    players[18].position = fm::Vec2{-51.5f, 0.2f};
+
+    for (int step = 0; step < 30; ++step) {
+        fm::PlayerKinematics::apply_soft_separation(players, -1);
+    }
+
+    // GK remains strictly anchored (zero goal-line jitter) while striker is pushed out cleanly
+    REQUIRE(players[0].position.x == -51.5f);
+    REQUIRE(players[0].position.y == 0.0f);
+    REQUIRE((players[18].position - players[0].position).length() >= 0.90f);
+
+    // All 6 previously stacked outfield players separate comfortably without leaving pitch bounds
+    for (std::size_t i = 1; i <= 6; ++i) {
+        REQUIRE(std::abs(players[i].position.x) <= fm::Pitch::HALF_LENGTH + 1.5f);
+        REQUIRE(std::abs(players[i].position.y) <= fm::Pitch::HALF_WIDTH + 1.5f);
+        for (std::size_t j = i + 1; j <= 6; ++j) {
+            REQUIRE((players[i].position - players[j].position).length() >= 0.85f);
+        }
+    }
+
+    // Congested open-play match check: no persistent (< 0.50 m for > 6 consecutive ticks) stacking
+    fm::MatchSimulator sim;
+    fm::MatchState state{};
+    sim.initialize_match(state, 0x5B5B5BULL, fm::FormationId::F_442, fm::FormationId::F_433);
+
+    int persist[22][22]{};
+    int max_persist = 0;
+    for (int tick = 0; tick < 12000; ++tick) {
+        sim.step_tick(state);
+        for (std::size_t i = 0; i < 22; ++i) {
+            for (std::size_t j = i + 1; j < 22; ++j) {
+                const float d2 = (state.players[i].position - state.players[j].position).length_sq();
+                if (d2 < (0.50f * 0.50f)) {
+                    persist[i][j]++;
+                    if (persist[i][j] > max_persist) max_persist = persist[i][j];
+                } else {
+                    persist[i][j] = 0;
+                }
+            }
+        }
+    }
+    REQUIRE(max_persist <= 6);
+}
+
+TEST_CASE("Stage 5B - Fast Incoming Pass Triggers Trap Control Dwell & Tracks Last Passer", "[physics]") {
+    auto test_receive = [](float speed_ms) -> fm::MatchState {
+        fm::MatchSimulator sim;
+        fm::MatchState state{};
+        sim.initialize_match(state, 520ULL);
+        state.play_state = fm::PlayState::OpenPlay;
+        state.tick = 1;
+        for (std::size_t i = 0; i < 22; ++i) {
+            state.players[i].position = fm::Vec2{(i < 11) ? -40.0f : 40.0f, 28.0f};
+            state.players[i].move_target = state.players[i].position;
+            state.players[i].action_cooldown_ticks = 0;
+            state.players[i].ball_control_ticks = 0;
+        }
+        state.players[6].position = fm::Vec2{0.0f, 0.0f};
+        state.players[6].move_target = fm::Vec2{0.0f, 0.0f};
+        state.players[6].attrs.dribbling = 12;
+        state.players[6].attrs.decisions = 12;
+
+        state.ball.owner_slot = -1;
+        state.ball.last_touch_slot = 5;
+        state.ball.last_touch_team = 0;
+        state.ball.claim_lock_ticks = 0;
+        state.open_play_pass_active = true;
+        state.shot_active = false;
+        state.pass_target_slot = 6;
+        state.ball.position = fm::Vec3{-0.4f, 0.0f, 0.1f};
+        state.ball.prev_position = state.ball.position;
+        state.ball.velocity = fm::Vec3{speed_ms, 0.0f, 0.0f};
+
+        sim.step_tick(state);
+        return state;
+    };
+
+    const fm::MatchState fast_recv = test_receive(22.0f);
+    REQUIRE(fast_recv.ball.owner_slot == 6);
+    REQUIRE(fast_recv.last_passer_slot == 5);
+    REQUIRE(fast_recv.players[6].ball_control_ticks >= 4);
+
+    const fm::MatchState slow_recv = test_receive(4.0f);
+    REQUIRE(slow_recv.ball.owner_slot == 6);
+    REQUIRE(slow_recv.last_passer_slot == 5);
+    REQUIRE(slow_recv.players[6].ball_control_ticks == 0);
 }
 

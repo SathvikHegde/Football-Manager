@@ -1,5 +1,6 @@
 #include "fm/ai/goalkeeper_ai.hpp"
 #include "fm/engine/pitch.hpp"
+#include "fm/math/det_math.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -8,10 +9,38 @@ namespace AI {
 
 namespace {
 
+// Physical GK reach & dive model (SPEC_MATCH_ENGINE §5.2: arm span 0.95-1.30m, dive speed 4.5-8.5 m/s)
+constexpr float GK_CHEST_HEIGHT_M = 1.25f;
+constexpr float GK_REACT_TIME_BASE_S = 0.25f;
+constexpr float GK_REACT_TIME_POS_SCALE_S = 0.12f;
+constexpr float GK_STANDING_ARM_SPAN_BASE_M = 0.952f;
+constexpr float GK_STANDING_ARM_SPAN_POS_SCALE_M = 0.13f;
+constexpr float GK_DIVE_SPEED_BASE_MS = 4.5f;
+constexpr float GK_DIVE_SPEED_ACCEL_SCALE_MS = 1.85f;
+
+constexpr float GK_SWEEP_MAX_DIST_SQ = 256.0f;
+constexpr float GK_SWEEP_MATE_MARGIN_SQ = 1.0f;
+constexpr float GK_DEPTH_NEAR_DIST_M = 16.5f;
+constexpr float GK_DEPTH_FAR_DIST_M = 52.5f;
+constexpr float GK_DEPTH_MIN_M = 1.4f;
+constexpr float GK_DEPTH_MAX_M = 5.8f;
+constexpr float GK_LINE_MIN_OFFSET_M = 0.8f;
+constexpr float GK_LINE_MAX_OFFSET_M = 9.0f;
+constexpr float GK_LAT_EXTRA_M = 1.5f;
+constexpr float GK_SHOT_LINE_X_OFFSET_M = 1.5f;
+
+constexpr float GK_CATCH_MARGIN_MIN_M = 0.15f;
+constexpr float GK_CATCH_MAX_Z_M = 2.15f;
+constexpr float GK_PARRY_VX_BASE = 8.5f;
+constexpr float GK_PARRY_VX_SPAN = 4.5f;
+constexpr float GK_PARRY_VY_BASE = 9.5f;
+constexpr float GK_PARRY_VY_SPAN = 5.5f;
+constexpr float GK_PARRY_VZ = 2.2f;
+
 float compute_save_margin(const MatchState& state, uint8_t gk_slot, const Vec3& shot_target, float shot_speed) {
     if (gk_slot >= state.players.size()) return -1.0f;
     if (shot_speed <= 0.1f) return -1.0f;
-    if (std::abs(shot_target.y) > Pitch::HALF_GOAL_WIDTH || shot_target.z > Pitch::GOAL_HEIGHT || shot_target.z < 0.0f) {
+    if (fm::math::fabs(shot_target.y) > Pitch::HALF_GOAL_WIDTH || shot_target.z > Pitch::GOAL_HEIGHT || shot_target.z < 0.0f) {
         return -1.0f;
     }
 
@@ -25,13 +54,13 @@ float compute_save_margin(const MatchState& state, uint8_t gk_slot, const Vec3& 
         : gk.position;
 
     const float dy = arrival_pos.y - gk_start_pos.y;
-    const float dz = std::max(0.0f, shot_target.z - 1.25f);
+    const float dz = std::max(0.0f, shot_target.z - GK_CHEST_HEIGHT_M);
     const float d_dive = std::sqrt(dy * dy + dz * dz);
     const float d_shot = std::max((arrival_pos - origin).length(), 1.0f);
-    const float t_flight = d_shot / shot_speed;
-    const float t_react = 0.25f - 0.12f * gk.attrs.norm(gk.attrs.positioning);
-    const float standing_arm_span = 0.952f + 0.13f * gk.attrs.norm(gk.attrs.positioning);
-    const float dive_speed = 4.5f + 1.85f * gk.attrs.norm(gk.attrs.acceleration);
+    const float t_flight = d_shot / shot_speed; // Exact 1.00x t_flight
+    const float t_react = GK_REACT_TIME_BASE_S - GK_REACT_TIME_POS_SCALE_S * gk.attrs.norm(gk.attrs.positioning);
+    const float standing_arm_span = GK_STANDING_ARM_SPAN_BASE_M + GK_STANDING_ARM_SPAN_POS_SCALE_M * gk.attrs.norm(gk.attrs.positioning);
+    const float dive_speed = GK_DIVE_SPEED_BASE_MS + GK_DIVE_SPEED_ACCEL_SCALE_MS * gk.attrs.norm(gk.attrs.acceleration);
     const float reach = standing_arm_span + std::max(0.0f, t_flight - t_react) * dive_speed;
 
     return reach - d_dive;
@@ -80,14 +109,14 @@ void update_goalkeeper_position(MatchState& state, uint8_t gk_slot) {
                 const float elapsed_s = (state.tick >= state.shot_fired_tick)
                     ? static_cast<float>(state.tick - state.shot_fired_tick) * Pitch::DT
                     : 0.0f;
-                const float t_react = 0.25f - 0.12f * gk.attrs.norm(gk.attrs.positioning);
+                const float t_react = GK_REACT_TIME_BASE_S - GK_REACT_TIME_POS_SCALE_S * gk.attrs.norm(gk.attrs.positioning);
                 if (elapsed_s < t_react) {
                     gk.move_target = gk.position;
                     gk.current_action = ActionType::Idle;
                     return;
                 }
                 const float target_y = std::clamp(state.shot_target_pos.y, -Pitch::HALF_GOAL_WIDTH, Pitch::HALF_GOAL_WIDTH);
-                gk.move_target = Vec2{own_goal_x + attack_dir * 1.5f, target_y};
+                gk.move_target = Vec2{own_goal_x + attack_dir * GK_SHOT_LINE_X_OFFSET_M, target_y};
                 gk.current_action = ActionType::Save;
                 return;
             }
@@ -103,12 +132,12 @@ void update_goalkeeper_position(MatchState& state, uint8_t gk_slot) {
         const int8_t end = (team_id == 0) ? 10 : 21;
         for (int8_t i = start; i <= end; ++i) {
             const float d2 = (ball_2d - state.players[static_cast<std::size_t>(i)].position).length_sq();
-            if (d2 + 1.0f < gk_dist_sq) {
+            if (d2 + GK_SWEEP_MATE_MARGIN_SQ < gk_dist_sq) {
                 teammate_closer = true;
                 break;
             }
         }
-        if (!teammate_closer && gk_dist_sq < 256.0f) {
+        if (!teammate_closer && gk_dist_sq < GK_SWEEP_MAX_DIST_SQ) {
             gk.move_target = ball_2d;
             gk.current_action = ActionType::Intercept;
             return;
@@ -129,14 +158,14 @@ void update_goalkeeper_position(MatchState& state, uint8_t gk_slot) {
     }
 
     const float dist_ball_to_goal = (ball_2d - Vec2{own_goal_x, 0.0f}).length();
-    const float t = std::clamp((dist_ball_to_goal - 16.5f) / (52.5f - 16.5f), 0.0f, 1.0f);
-    const float depth = 1.4f + t * (5.8f - 1.4f);
+    const float t = std::clamp((dist_ball_to_goal - GK_DEPTH_NEAR_DIST_M) / (GK_DEPTH_FAR_DIST_M - GK_DEPTH_NEAR_DIST_M), 0.0f, 1.0f);
+    const float depth = GK_DEPTH_MIN_M + t * (GK_DEPTH_MAX_M - GK_DEPTH_MIN_M);
 
     Vec2 target = bisect_origin + dir_to_ball * depth;
     target.x = (own_goal_x < 0.0f)
-        ? std::clamp(target.x, own_goal_x + 0.8f, own_goal_x + 9.0f)
-        : std::clamp(target.x, own_goal_x - 9.0f, own_goal_x - 0.8f);
-    target.y = std::clamp(target.y, -Pitch::HALF_GOAL_WIDTH - 1.5f, Pitch::HALF_GOAL_WIDTH + 1.5f);
+        ? std::clamp(target.x, own_goal_x + GK_LINE_MIN_OFFSET_M, own_goal_x + GK_LINE_MAX_OFFSET_M)
+        : std::clamp(target.x, own_goal_x - GK_LINE_MAX_OFFSET_M, own_goal_x - GK_LINE_MIN_OFFSET_M);
+    target.y = std::clamp(target.y, -Pitch::HALF_GOAL_WIDTH - GK_LAT_EXTRA_M, Pitch::HALF_GOAL_WIDTH + GK_LAT_EXTRA_M);
 
     gk.move_target = target;
     gk.current_action = ActionType::Move;
@@ -172,7 +201,7 @@ bool resolve_shot_intercept(MatchState& state, uint8_t gk_slot, std::vector<Matc
     }
 
     if (state.ball.position.z > Pitch::GOAL_HEIGHT + 0.25f ||
-        std::abs(state.ball.position.y) > Pitch::HALF_GOAL_WIDTH + 0.4f) {
+        fm::math::fabs(state.ball.position.y) > Pitch::HALF_GOAL_WIDTH + 0.4f) {
         return false;
     }
 
@@ -194,7 +223,7 @@ bool resolve_shot_intercept(MatchState& state, uint8_t gk_slot, std::vector<Matc
     state.ball.spin_rad_s = Vec3{0.0f, 0.0f, 0.0f};
     gk.current_action = ActionType::Save;
 
-    if (margin > 0.15f && state.ball.position.z < 2.15f) {
+    if (margin > GK_CATCH_MARGIN_MIN_M && state.ball.position.z < GK_CATCH_MAX_Z_M) {
         // Comfortable catch
         state.ball.owner_slot = static_cast<int8_t>(gk_slot);
         state.ball.last_touch_slot = static_cast<int8_t>(gk_slot);
@@ -213,12 +242,12 @@ bool resolve_shot_intercept(MatchState& state, uint8_t gk_slot, std::vector<Matc
     } else {
         // Parried deflection pushed wide away from danger zone
         const float parry_sign_y = (state.shot_target_pos.y >= gk.position.y) ? 1.0f : -1.0f;
-        const float vx = attack_dir * (8.5f + 4.5f * state.rng.next_float());
-        const float vy = parry_sign_y * (9.5f + 5.5f * state.rng.next_float());
+        const float vx = attack_dir * (GK_PARRY_VX_BASE + GK_PARRY_VX_SPAN * state.rng.next_float());
+        const float vy = parry_sign_y * (GK_PARRY_VY_BASE + GK_PARRY_VY_SPAN * state.rng.next_float());
         state.ball.position.x = std::clamp(state.ball.position.x,
                                            -Pitch::HALF_LENGTH + 0.8f, Pitch::HALF_LENGTH - 0.8f);
         state.ball.prev_position = state.ball.position;
-        state.ball.velocity = Vec3{vx, vy, 2.2f};
+        state.ball.velocity = Vec3{vx, vy, GK_PARRY_VZ};
         state.ball.owner_slot = -1;
         state.ball.last_touch_slot = static_cast<int8_t>(gk_slot);
         state.ball.last_touch_team = static_cast<int8_t>(gk.team_id);

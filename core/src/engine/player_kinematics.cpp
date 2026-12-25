@@ -1,10 +1,19 @@
 #include "fm/engine/player_kinematics.hpp"
+#include "fm/engine/pitch.hpp"
 #include "fm/math/det_math.hpp"
 #include <algorithm>
+#include <array>
+#include <cmath>
 
 namespace fm {
 
 namespace PlayerKinematics {
+
+namespace {
+constexpr float PITCH_APRON_MARGIN = 1.5f;
+constexpr float SEPARATION_EPS_SQ = 1e-6f;
+constexpr float GK_SEPARATION_WEIGHT = 0.0f; // Keep GKs anchored on goal-line / angle bisector
+} // namespace
 
 float calculate_max_speed(const PlayerAttributes& attrs, float stamina_pct) {
     float pace_norm = attrs.norm(attrs.pace);
@@ -56,6 +65,70 @@ void step(PlayerAgent& player, const Vec2& target_pos, float dt) {
 
         while (player.facing_rad > PI) player.facing_rad -= TWO_PI;
         while (player.facing_rad < -PI) player.facing_rad += TWO_PI;
+    }
+}
+
+void apply_soft_separation(std::array<PlayerAgent, 22>& players, int8_t pinned_slot) {
+    constexpr float min_dist = SEPARATION_MIN_SPACING;
+    constexpr float min_dist_sq = min_dist * min_dist;
+    constexpr float max_step_sq = SEPARATION_MAX_STEP * SEPARATION_MAX_STEP;
+
+    std::array<Vec2, 22> deltas{};
+
+    for (std::size_t i = 0; i < players.size(); ++i) {
+        const auto& a = players[i];
+        for (std::size_t j = i + 1; j < players.size(); ++j) {
+            const auto& b = players[j];
+            const Vec2 diff = b.position - a.position;
+            const float dist_sq = diff.length_sq();
+            if (dist_sq >= min_dist_sq) {
+                continue;
+            }
+
+            float wi = (a.role == RoleId::Goalkeeper || static_cast<int8_t>(i) == pinned_slot)
+                ? GK_SEPARATION_WEIGHT : 1.0f;
+            float wj = (b.role == RoleId::Goalkeeper || static_cast<int8_t>(j) == pinned_slot)
+                ? GK_SEPARATION_WEIGHT : 1.0f;
+            const float w_sum = wi + wj;
+            if (w_sum <= 1e-6f) {
+                continue;
+            }
+            wi /= w_sum;
+            wj /= w_sum;
+
+            // Neutral lateral tie-break avoids any Home/Away goalward bias when players overlap exactly
+            Vec2 normal{0.0f, 1.0f};
+            float dist = 0.0f;
+            if (dist_sq > SEPARATION_EPS_SQ) {
+                dist = std::sqrt(dist_sq);
+                normal = diff * (1.0f / dist);
+            }
+            const float overlap = min_dist - dist;
+            const float push = overlap * SEPARATION_STIFFNESS;
+
+            deltas[i] = deltas[i] - normal * (push * wi);
+            deltas[j] = deltas[j] + normal * (push * wj);
+        }
+    }
+
+    for (std::size_t i = 0; i < players.size(); ++i) {
+        const float d2 = deltas[i].length_sq();
+        if (d2 <= 1e-8f) {
+            continue;
+        }
+        Vec2 step_delta = deltas[i];
+        if (d2 > max_step_sq) {
+            step_delta = step_delta * (SEPARATION_MAX_STEP / std::sqrt(d2));
+        }
+        auto& p = players[i];
+        p.position.x = std::clamp(
+            p.position.x + step_delta.x,
+            -Pitch::HALF_LENGTH - PITCH_APRON_MARGIN,
+            Pitch::HALF_LENGTH + PITCH_APRON_MARGIN);
+        p.position.y = std::clamp(
+            p.position.y + step_delta.y,
+            -Pitch::HALF_WIDTH - PITCH_APRON_MARGIN,
+            Pitch::HALF_WIDTH + PITCH_APRON_MARGIN);
     }
 }
 

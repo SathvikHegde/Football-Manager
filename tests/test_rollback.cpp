@@ -1,10 +1,12 @@
 #include "test_framework.hpp"
+#include "fm/ai/utility_ai.hpp"
 #include "fm/engine/match_simulator.hpp"
 #include "fm/engine/pitch.hpp"
 #include "fm/model/tactics.hpp"
 #include "fm/recording/checkpoint_manager.hpp"
 #include "fm/recording/frame_snapshot.hpp"
 #include "fm/recording/match_recording.hpp"
+#include <cmath>
 #include <cstring>
 
 namespace {
@@ -313,5 +315,102 @@ TEST_CASE("Stage 5A - FrameMeta Stores Exact Passing Directness & Tempo Across R
     REQUIRE(end_meta.home_tempo_pct == 83);
     REQUIRE(end_meta.away_direct_pct == 91);
     REQUIRE(end_meta.away_tempo_pct == 24);
+}
+
+TEST_CASE("Stage 5B - Passing Directness Alone Diverges Post-Minute-60 & Shifts Pass Distance", "[rollback]") {
+    constexpr uint32_t MINUTE_60_TICK = 60u * 60u * 20u; // 72,000 ticks
+
+    auto mean_home_pass_dist = [](const fm::MatchRecording& rec, uint32_t from_tick) -> double {
+        double sum = 0.0;
+        int count = 0;
+        for (const auto& evt : rec.events()) {
+            if (evt.tick < from_tick || evt.type != fm::EventType::Pass) continue;
+            if (evt.primary_slot < 0 || evt.primary_slot >= 11) continue;
+            if (evt.secondary_slot < 0 || evt.secondary_slot >= 11) continue;
+            if (evt.tick == 0 || static_cast<std::size_t>(evt.tick - 1) >= rec.frame_count()) continue;
+            const auto span = rec.get_frame_span(static_cast<std::size_t>(evt.tick - 1));
+            const std::size_t rbase = 5u + static_cast<std::size_t>(evt.secondary_slot) * 4u;
+            const float dx = span[rbase + 0] - evt.location.x;
+            const float dy = span[rbase + 1] - evt.location.y;
+            sum += std::sqrt(static_cast<double>(dx * dx + dy * dy));
+            count++;
+        }
+        return (count > 0) ? (sum / static_cast<double>(count)) : 0.0;
+    };
+
+    fm::MatchSimulator sim;
+    fm::MatchState state_short{};
+    fm::MatchRecording rec_short;
+    fm::CheckpointManager cp_short;
+
+    sim.initialize_match(state_short, 0xDEADBEEFULL, fm::FormationId::F_442, fm::FormationId::F_433);
+    sim.simulate_match(state_short, rec_short, cp_short, fm::Pitch::TICKS_FULL_TIME);
+
+    fm::MatchState state_direct = state_short;
+    fm::MatchRecording rec_direct = rec_short;
+    fm::CheckpointManager cp_direct = cp_short;
+
+    fm::TacticalConfig short_cfg = fm::get_default_tactics(fm::FormationId::F_442);
+    short_cfg.passing_directness = 0.10f;
+    fm::TacticalConfig direct_cfg = fm::get_default_tactics(fm::FormationId::F_442);
+    direct_cfg.passing_directness = 0.90f;
+
+    REQUIRE(sim.rollback_and_resimulate(
+        state_short, rec_short, cp_short, MINUTE_60_TICK, &short_cfg, nullptr, fm::Pitch::TICKS_FULL_TIME));
+    REQUIRE(sim.rollback_and_resimulate(
+        state_direct, rec_direct, cp_direct, MINUTE_60_TICK, &direct_cfg, nullptr, fm::Pitch::TICKS_FULL_TIME));
+
+    REQUIRE(frames_byte_identical(rec_short, rec_direct, 0, MINUTE_60_TICK));
+    const std::size_t divergent = count_divergent_frames(rec_short, rec_direct, MINUTE_60_TICK, fm::Pitch::TICKS_FULL_TIME);
+    REQUIRE(divergent > 5000);
+    REQUIRE(rec_short.get_frame_meta(MINUTE_60_TICK).home_direct_pct == 10);
+    REQUIRE(rec_direct.get_frame_meta(MINUTE_60_TICK).home_direct_pct == 90);
+
+    const double avg_short = mean_home_pass_dist(rec_short, MINUTE_60_TICK);
+    const double avg_direct = mean_home_pass_dist(rec_direct, MINUTE_60_TICK);
+    REQUIRE(avg_direct > avg_short + 1.5);
+}
+
+TEST_CASE("Stage 5B - Team-Symmetric Off-Ball Loose-Ball Tie-Breaking", "[rollback]") {
+    fm::MatchState state_home{};
+    fm::MatchState state_away{};
+    fm::MatchSimulator sim;
+    sim.initialize_match(state_home, 100ULL, fm::FormationId::F_442, fm::FormationId::F_442);
+    sim.initialize_match(state_away, 100ULL, fm::FormationId::F_442, fm::FormationId::F_442);
+
+    // Park everyone far away except two equidistant outfield mates on each side
+    for (auto* st : {&state_home, &state_away}) {
+        st->play_state = fm::PlayState::OpenPlay;
+        st->ball.owner_slot = -1;
+        st->ball.last_touch_team = -1;
+        st->ball.position = fm::Vec3{0.0f, 0.0f, 0.0f};
+        st->ball.velocity = fm::Vec3{0.0f, 0.0f, 0.0f};
+        for (std::size_t i = 0; i < 22; ++i) {
+            st->players[i].position = fm::Vec2{(i < 11) ? -45.0f : 45.0f, 30.0f};
+            st->players[i].action_cooldown_ticks = 0;
+        }
+    }
+
+    // Both teams possess the loose ball so only the single closest mate (local slot 6) intercepts
+    state_home.ball.last_touch_team = 0;
+    state_away.ball.last_touch_team = 1;
+
+    // Home local slots 6 & 7 equidistant from ball at (0, 0)
+    state_home.players[6].position = fm::Vec2{-4.0f, -3.0f};
+    state_home.players[7].position = fm::Vec2{-4.0f, 3.0f};
+    // Away local slots 6 & 7 (global 17 & 18) mirrored identically
+    state_away.players[17].position = fm::Vec2{4.0f, 3.0f};
+    state_away.players[18].position = fm::Vec2{4.0f, -3.0f};
+
+    fm::AI::evaluate_agent_utility(state_home, 6);
+    fm::AI::evaluate_agent_utility(state_home, 7);
+    fm::AI::evaluate_agent_utility(state_away, 17);
+    fm::AI::evaluate_agent_utility(state_away, 18);
+
+    // Both teams break exact ties identically by local slot (6 wins Intercept, 7 yields)
+    REQUIRE(state_home.players[6].current_action == fm::ActionType::Intercept);
+    REQUIRE(state_away.players[17].current_action == fm::ActionType::Intercept);
+    REQUIRE(state_home.players[7].current_action != fm::ActionType::Intercept);
+    REQUIRE(state_away.players[18].current_action != fm::ActionType::Intercept);
 }
 

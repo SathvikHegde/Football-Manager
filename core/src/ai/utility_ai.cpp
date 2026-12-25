@@ -9,6 +9,137 @@ namespace AI {
 
 namespace {
 
+// =========================================================================
+// Documented Utility AI Tuning Constants (Stage 5B)
+// =========================================================================
+constexpr float DECISION_NOISE_SIGMA_MAX = 0.17f;
+
+// Shooting utility
+constexpr float SHOOT_MAX_CONTESTED_DIST_M = 32.0f;
+constexpr float SHOOT_GK_HOME_DIST_M = 12.0f;
+constexpr float SHOOT_DIST_PLATEAU_M = 10.5f;      // Peak finishing desire inside box; taper long-range potshots
+constexpr float SHOOT_DIST_FALLOFF_SPAN_M = 14.8f;
+constexpr float SHOOT_DIST_LINEAR_BLEND = 0.72f;
+constexpr float SHOOT_DIST_QUAD_BLEND = 0.28f;
+constexpr float SHOOT_SKILL_BASE = 0.50f;
+constexpr float SHOOT_SKILL_SLOPE = 0.58f;
+constexpr float SHOOT_ROLE_FWD = 0.94f;
+constexpr float SHOOT_ROLE_WINGER = 1.23f;
+constexpr float SHOOT_ROLE_MID = 1.23f;
+constexpr float SHOOT_ROLE_FB = 0.70f;
+constexpr float SHOOT_ROLE_CB = 0.55f;
+constexpr float SHOOT_LANE_BLOCKED_DIST_M = 0.25f;
+constexpr float SHOOT_LANE_BLOCKED_MULT = 0.14f;
+constexpr float SHOOT_LANE_MIN_MULT = 0.56f;
+constexpr float SHOOT_NARROW_ANGLE_COS = 0.58f;
+constexpr float SHOOT_NARROW_ANGLE_DIST_M = 10.5f;
+constexpr float SHOOT_NARROW_ANGLE_MULT = 0.25f;
+constexpr float SHOOT_OVERALL_SCALE = 0.545f;      // Real finishing intent inside box without spamming long shots
+constexpr float SHOOT_TEMPO_BONUS = 0.08f;
+
+// Passing utility & Stage 5B passing_directness / anti-ping-pong pacing
+constexpr float PASS_GK_VISION_MAX_M = 50.0f;
+constexpr float PASS_VISION_BASE_M = 16.0f;
+constexpr float PASS_VISION_SKILL_SPAN_M = 30.0f;
+constexpr float PASS_MIN_DIST_M = 3.5f;
+constexpr float PASS_IDEAL_DIST_BASE_M = 6.0f;        // Low directness (0.0) favors 6m triangles
+constexpr float PASS_IDEAL_DIST_DIRECT_SPAN_M = 18.0f; // High directness (1.0) favors 24m vertical switches
+constexpr float PASS_LANE_WEIGHT = 0.62f;
+constexpr float PASS_RECV_WEIGHT = 0.38f;
+constexpr float PASS_OPENNESS_BASE = 0.56f;
+constexpr float PASS_OPENNESS_SKILL = 0.12f;
+constexpr float PASS_PROG_BASE = 0.12f;
+constexpr float PASS_PROG_TRANS_BONUS = 0.14f;
+constexpr float PASS_PROG_DIRECT_SPAN = 0.22f;
+constexpr float PASS_DIST_WEIGHT = 0.22f;
+constexpr float PASS_BUILDUP_ATT_X_M = 24.0f;
+constexpr float PASS_BUILDUP_SKILL_PIVOT = 0.58f;
+constexpr float PASS_BUILDUP_SKILL_BIAS = 0.09f;
+constexpr float PASS_NEEDED_LANE_BASE_M = 2.85f;
+constexpr float PASS_NEEDED_LANE_DIST_SLOPE = 0.115f;
+constexpr float PASS_NEEDED_RECV_BASE_M = 2.90f;
+constexpr float PASS_NEEDED_RECV_DIST_SLOPE = 0.145f;
+constexpr float PASS_RISKY_LANE_MULT_SHORT = 0.025f;
+constexpr float PASS_RISKY_LANE_MULT_DIRECT_BONUS = 0.045f;
+constexpr float PASS_CROWDED_RECV_MULT = 0.12f;
+constexpr float PASS_UNPRESSED_BUILDUP_OPP_DIST_M = 4.2f;
+constexpr float PASS_UNPRESSED_BUILDUP_DAMP = 0.84f;   // Prefer carrying into open grass over idle pass recycling
+constexpr float PASS_BACKWARD_SHORT_MULT = 0.96f;
+constexpr float PASS_BACKWARD_DIRECT_MULT = 0.66f;
+constexpr float PASS_SIDELINE_MARGIN_Y_M = 4.2f;
+constexpr float PASS_ENDLINE_MARGIN_X_M = 4.5f;
+constexpr float PASS_BOUNDARY_MULT = 0.52f;
+constexpr float PASS_GK_UNSAFE_MULT = 0.05f;
+constexpr float PASS_GK_UNPRESSED_MULT = 0.20f;
+constexpr float PASS_GK_PRESSED_MULT = 0.42f;
+constexpr uint32_t ANTI_PING_PONG_WINDOW_TICKS = 140u; // 7.0s window discouraging instant A->B->A walls
+constexpr float ANTI_PING_PONG_UNPRESSED_MULT = 0.44f;
+constexpr float ANTI_PING_PONG_LIGHT_PRESS_MULT = 0.78f;
+constexpr float ANTI_PING_PONG_CLEAR_DIST_M = 3.5f;
+constexpr float ANTI_PING_PONG_TIGHT_DIST_M = 2.0f;
+constexpr float PASS_DIRECT_SCORE_BONUS = 0.10f;       // Centered around directness = 0.5
+constexpr float PASS_TEMPO_BONUS = 0.08f;
+
+// Dribble / carry-into-space utility & commitment pacing (Stage 5B)
+constexpr float DRIBBLE_RAY_LENGTH_M = 10.0f;
+constexpr float DRIBBLE_TARGET_DIST_M = 12.0f;
+constexpr float DRIBBLE_BOUNDARY_MARGIN_M = 3.0f;
+constexpr float DRIBBLE_BOUNDARY_MULT = 0.15f;
+constexpr float DRIBBLE_SPACE_WEIGHT = 0.48f;
+constexpr float DRIBBLE_GOAL_WEIGHT = 0.32f;
+constexpr float DRIBBLE_SKILL_WEIGHT = 0.20f;
+constexpr float DRIBBLE_OPEN_SPACE_OPP_DIST_M = 3.2f;
+constexpr float DRIBBLE_OPEN_SPACE_BONUS = 0.45f;
+constexpr float DRIBBLE_OPEN_SPACE_CAP = 1.00f;
+constexpr float DRIBBLE_BOX_DEEP_X_M = 31.0f;
+constexpr float DRIBBLE_BOX_DEEP_MULT = 0.70f;
+constexpr float DRIBBLE_BOX_EDGE_X_M = 26.0f;
+constexpr float DRIBBLE_BOX_EDGE_MULT = 0.80f;
+constexpr float DRIBBLE_DIRECT_PENALTY = 0.08f;
+constexpr uint16_t CARRY_COMMIT_BASE_TICKS = 84u;      // ~4.2s max unpressed midfield carry
+constexpr uint16_t CARRY_COMMIT_MIN_TICKS = 30u;
+constexpr uint16_t CARRY_COMMIT_MAX_TICKS = 116u;
+
+// Hold / Shield utility
+constexpr float SHIELD_GK_BASE = 0.05f;
+constexpr float SHIELD_BASE = 0.38f;
+constexpr float SHIELD_PRESS_OPENNESS_CUTOFF = 0.38f;
+constexpr float SHIELD_PRESS_DIST_M = 3.6f;
+constexpr float SHIELD_PRESS_BONUS = 0.52f;
+constexpr float SHIELD_TEMPO_PENALTY = 0.12f;
+constexpr float SHIELD_DIRECT_PENALTY = 0.06f;
+constexpr uint16_t SHIELD_DECAY_START_TICKS = 40u;     // After 2.0s shielding, decay hold bias so player turns/escapes
+constexpr uint16_t SHIELD_DECAY_SPAN_TICKS = 20u;      // Fully decays to 0.02 by 3.0s (prevents corner statues without bad passes)
+
+// Off-ball pressing, cover, support & forward runs
+constexpr float COVER_BASE = 0.44f;
+constexpr float COVER_DIST_SCALE = 0.40f;
+constexpr float COVER_DIST_SPAN_M = 12.0f;
+constexpr float PRESS_TACKLE_COMMIT_DIST_M = 1.25f;    // Selective commit near lunging range (vs 1.8m spam)
+constexpr float PRESS_HIGH_ZONE_ATT_X_M = 5.0f;
+constexpr float PRESS_HIGH_ZONE_DIST_M = 14.0f;
+constexpr float PRESS_DANGER_ZONE_ATT_X_M = -22.0f;
+constexpr float PRESS_GOAL_SIDE_DIST_M = 14.0f;
+constexpr float PRESS_DIST_SPAN_M = 28.0f;
+constexpr float PRESS_RANK0_BONUS = 0.34f;
+constexpr float PRESS_RANK1_BONUS = -0.02f;
+constexpr float PRESS_RANK2_BONUS = -0.10f;
+constexpr float PRESS_SKILL_WEIGHT = 0.30f;
+constexpr float PRESS_INTENSITY_WEIGHT = 0.32f;
+constexpr float PRESS_TRANS_BONUS = 0.10f;
+constexpr float PRESS_BASE = 0.02f;
+constexpr float SUPPORT_DIST_BASE_M = 9.5f;            // Tight triangles at low directness
+constexpr float SUPPORT_DIST_DIRECT_SPAN_M = 5.0f;     // Stretched vertical support at high directness
+constexpr float FORWARD_RUN_BASE = 0.28f;
+constexpr float FORWARD_RUN_ROLE_ATT = 0.28f;
+constexpr float FORWARD_RUN_ROLE_MID = 0.20f;
+constexpr float FORWARD_RUN_TRANS_BONUS = 0.14f;
+constexpr float FORWARD_RUN_DIRECT_AFFINITY_SPAN = 0.14f;
+constexpr float FORWARD_RUN_DEPTH_BASE_M = 7.5f;
+constexpr float FORWARD_RUN_DEPTH_DIRECT_SPAN_M = 7.5f;
+
+constexpr float TWO_PI = 6.28318530718f;
+
 float point_to_segment_distance(const Vec2& p, const Vec2& a, const Vec2& b) {
     const Vec2 ab = b - a;
     const float len_sq = ab.length_sq();
@@ -57,10 +188,13 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
     }
 
     const uint8_t team_id = player.team_id;
+    const uint8_t local_slot = static_cast<uint8_t>(player_index % 11);
     const TacticalConfig& tactics = (team_id == 0) ? state.home_tactics : state.away_tactics;
     const float attack_dir = Pitch::attack_direction(team_id, state.half);
-    const float sigma_decisions = 0.17f * (1.0f - player.attrs.norm(player.attrs.decisions));
+    const float sigma_decisions = DECISION_NOISE_SIGMA_MAX * (1.0f - player.attrs.norm(player.attrs.decisions));
     const float tempo_delta = tactics.tempo - 0.5f;
+    const float directness = tactics.passing_directness;
+    const float direct_delta = directness - 0.5f;
 
     // =========================================================================
     // ON-BALL UTILITY EVALUATION
@@ -73,20 +207,19 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
         const Vec2 target_goal{Pitch::target_goal_x(team_id, state.half), 0.0f};
         const float dist_to_goal = (target_goal - player.position).length();
         const uint8_t opp_gk_slot = (team_id == 0) ? 11 : 0;
-        const bool opp_gk_in_pos = (state.players[opp_gk_slot].position - target_goal).length() < 12.0f;
+        const bool opp_gk_in_pos = (state.players[opp_gk_slot].position - target_goal).length() < SHOOT_GK_HOME_DIST_M;
         const int8_t opp_start = (team_id == 0) ? 11 : 0;
 
-        if (!is_gk && !(dist_to_goal > 32.0f && opp_gk_in_pos)) {
+        if (!is_gk && !(dist_to_goal > SHOOT_MAX_CONTESTED_DIST_M && opp_gk_in_pos)) {
             const float cos_theta = std::max(0.0f, (target_goal.x - player.position.x) * attack_dir / std::max(dist_to_goal, 0.01f));
-            // Flatten distance decay across 8-19m so players shoot from box edge instead of forcing 6-yard tap-ins
-            const float eff_dist = std::max(dist_to_goal, 13.5f);
-            const float raw_dist_term = std::max(0.0f, 1.0f - (eff_dist - 13.5f) / 21.0f);
-            const float dist_term = 0.72f * raw_dist_term + 0.28f * raw_dist_term * raw_dist_term;
-            const float skill_term = 0.50f + 0.58f * player.attrs.norm(player.attrs.shooting);
-            const float role_shoot_mult = (player.role == RoleId::Forward) ? 0.94f
-                : ((player.role == RoleId::Winger) ? 1.23f
-                : ((player.role == RoleId::Midfielder) ? 1.23f
-                : ((player.role == RoleId::FullBack) ? 0.70f : 0.55f)));
+            const float eff_dist = std::max(dist_to_goal, SHOOT_DIST_PLATEAU_M);
+            const float raw_dist_term = std::max(0.0f, 1.0f - (eff_dist - SHOOT_DIST_PLATEAU_M) / SHOOT_DIST_FALLOFF_SPAN_M);
+            const float dist_term = SHOOT_DIST_LINEAR_BLEND * raw_dist_term + SHOOT_DIST_QUAD_BLEND * raw_dist_term * raw_dist_term;
+            const float skill_term = SHOOT_SKILL_BASE + SHOOT_SKILL_SLOPE * player.attrs.norm(player.attrs.shooting);
+            const float role_shoot_mult = (player.role == RoleId::Forward) ? SHOOT_ROLE_FWD
+                : ((player.role == RoleId::Winger) ? SHOOT_ROLE_WINGER
+                : ((player.role == RoleId::Midfielder) ? SHOOT_ROLE_MID
+                : ((player.role == RoleId::FullBack) ? SHOOT_ROLE_FB : SHOOT_ROLE_CB)));
 
             float shot_lane_min = 1e9f;
             const Vec2 shot_vec = target_goal - player.position;
@@ -99,19 +232,21 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
                 const float d_seg = point_to_segment_distance(opp.position, player.position, target_goal);
                 if (d_seg < shot_lane_min) shot_lane_min = d_seg;
             }
-            const float lane_open = (shot_lane_min < 0.25f)
-                ? 0.14f
-                : std::clamp((shot_lane_min - 0.05f) / 0.90f, 0.56f, 1.0f);
-            const float angle_gate = (cos_theta < 0.58f && dist_to_goal > 10.5f) ? 0.25f : 1.0f;
+            const float lane_open = (shot_lane_min < SHOOT_LANE_BLOCKED_DIST_M)
+                ? SHOOT_LANE_BLOCKED_MULT
+                : std::clamp((shot_lane_min - 0.05f) / 0.90f, SHOOT_LANE_MIN_MULT, 1.0f);
+            const float angle_gate = (cos_theta < SHOOT_NARROW_ANGLE_COS && dist_to_goal > SHOOT_NARROW_ANGLE_DIST_M)
+                ? SHOOT_NARROW_ANGLE_MULT
+                : 1.0f;
 
-            u_shoot = std::clamp(skill_term * role_shoot_mult * cos_theta * dist_term * lane_open * angle_gate * 0.367f, 0.0f, 1.0f);
+            u_shoot = std::clamp(skill_term * role_shoot_mult * cos_theta * dist_term * lane_open * angle_gate * SHOOT_OVERALL_SCALE, 0.0f, 1.0f);
         }
 
         // 2. Pass Utility (evaluate all teammates)
         const float vision_max_dist = is_gk
-            ? 50.0f
-            : (16.0f + 30.0f * player.attrs.norm(player.attrs.vision));
-        const float ideal_pass_dist = 7.5f + 13.0f * tactics.passing_directness;
+            ? PASS_GK_VISION_MAX_M
+            : (PASS_VISION_BASE_M + PASS_VISION_SKILL_SPAN_M * player.attrs.norm(player.attrs.vision));
+        const float ideal_pass_dist = PASS_IDEAL_DIST_BASE_M + PASS_IDEAL_DIST_DIRECT_SPAN_M * directness;
         const int8_t mate_start = (team_id == 0) ? 0 : 11;
 
         int8_t best_pass_slot = -1;
@@ -120,12 +255,15 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
 
         uint8_t nearest_opp_slot = static_cast<uint8_t>(opp_start);
         const float nearest_opp_dist = nearest_opponent_distance(state, team_id, player.position, &nearest_opp_slot);
+        // Neutral risk tolerance (1.0) at directness=0.5; stricter short-play, bolder direct play
+        const float risk_tol_scale = 1.0f - 0.18f * direct_delta;
+        const float risky_lane_mult = PASS_RISKY_LANE_MULT_SHORT + PASS_RISKY_LANE_MULT_DIRECT_BONUS * directness;
 
         for (int8_t j = mate_start; j < mate_start + 11; ++j) {
             if (j == static_cast<int8_t>(player_index)) continue;
             const auto& mate = state.players[static_cast<std::size_t>(j)];
             const float dist = (mate.position - player.position).length();
-            if (dist < 3.5f || dist > vision_max_dist) continue;
+            if (dist < PASS_MIN_DIST_M || dist > vision_max_dist) continue;
 
             float min_lane_dist = 1e9f;
             const Vec2 pass_vec = mate.position - player.position;
@@ -141,47 +279,67 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
             }
 
             const float recv_space_dist = nearest_opponent_distance(state, team_id, mate.position);
-            const float needed_lane = 2.3f + dist * 0.100f;
-            const float needed_recv = 2.4f + dist * 0.140f;
+            const float needed_lane = PASS_NEEDED_LANE_BASE_M + dist * PASS_NEEDED_LANE_DIST_SLOPE * risk_tol_scale;
+            const float needed_recv = PASS_NEEDED_RECV_BASE_M + dist * PASS_NEEDED_RECV_DIST_SLOPE * risk_tol_scale;
             const float lane_clear = std::clamp((min_lane_dist - needed_lane) / 4.0f, 0.0f, 1.0f);
             const float recv_space = std::clamp((recv_space_dist - needed_recv) / 4.8f, 0.0f, 1.0f);
-            const float s_openness = 0.62f * lane_clear + 0.38f * recv_space;
+            const float s_openness = PASS_LANE_WEIGHT * lane_clear + PASS_RECV_WEIGHT * recv_space;
 
             const float dx = (mate.position.x - player.position.x) * attack_dir;
             const float s_progression = std::clamp((dx + 10.0f) / 34.0f, 0.0f, 1.0f);
             const float s_distance = std::clamp(1.0f - fm::math::fabs(dist - ideal_pass_dist) / 20.0f, 0.0f, 1.0f);
 
             const float pass_skill = 0.5f * (player.attrs.norm(player.attrs.passing) + player.attrs.norm(player.attrs.vision));
-            const float prog_weight = (phase == TeamPhase::AttackingTransition) ? 0.32f : 0.22f;
-            const float buildup_pass_bias = (player.position.x * attack_dir < 20.0f) ? ((pass_skill - 0.58f) * 0.09f) : 0.0f;
-            float pass_score = s_openness * (0.52f + 0.12f * pass_skill) + s_progression * prog_weight + s_distance * 0.20f + buildup_pass_bias;
+            const float prog_weight = PASS_PROG_BASE
+                + ((phase == TeamPhase::AttackingTransition) ? PASS_PROG_TRANS_BONUS : 0.0f)
+                + PASS_PROG_DIRECT_SPAN * directness;
+            const float buildup_pass_bias = (player.position.x * attack_dir < PASS_BUILDUP_ATT_X_M)
+                ? ((pass_skill - PASS_BUILDUP_SKILL_PIVOT) * PASS_BUILDUP_SKILL_BIAS)
+                : 0.0f;
+            float pass_score = s_openness * (PASS_OPENNESS_BASE + PASS_OPENNESS_SKILL * pass_skill)
+                             + s_progression * prog_weight
+                             + s_distance * PASS_DIST_WEIGHT
+                             + buildup_pass_bias;
             if (min_lane_dist < needed_lane + 0.40f) {
-                pass_score *= 0.04f; // Strongly reject risky/covered passing lanes
+                pass_score *= risky_lane_mult;
             }
             if (recv_space_dist < needed_recv + 0.35f) {
-                pass_score *= 0.16f;
+                pass_score *= PASS_CROWDED_RECV_MULT;
             }
-            // Mild preference for progressive passing in buildup; allow recycling around packed final third
-            if (nearest_opp_dist > 4.0f && dx < 2.0f && player.position.x * attack_dir < 20.0f) {
-                pass_score *= 0.86f;
+            // Low directness favors patient sideways/back recycling; high directness pushes vertical balls
+            if (nearest_opp_dist > 4.0f && dx < 2.0f && player.position.x * attack_dir < PASS_BUILDUP_ATT_X_M) {
+                const float recycle_mult = PASS_BACKWARD_SHORT_MULT + (PASS_BACKWARD_DIRECT_MULT - PASS_BACKWARD_SHORT_MULT) * directness;
+                pass_score *= recycle_mult;
+            }
+            // Encourage carrying forward in unpressed buildup instead of idle ping-pong circulation
+            if (nearest_opp_dist > PASS_UNPRESSED_BUILDUP_OPP_DIST_M && player.position.x * attack_dir < PASS_BUILDUP_ATT_X_M) {
+                pass_score *= PASS_UNPRESSED_BUILDUP_DAMP;
             }
             // Slight penalty for passing right next to touchlines/endlines
-            if (fm::math::fabs(mate.position.y) > Pitch::HALF_WIDTH - 4.2f ||
-                fm::math::fabs(mate.position.x) > Pitch::HALF_LENGTH - 4.5f) {
-                pass_score *= 0.52f;
+            if (fm::math::fabs(mate.position.y) > Pitch::HALF_WIDTH - PASS_SIDELINE_MARGIN_Y_M ||
+                fm::math::fabs(mate.position.x) > Pitch::HALF_LENGTH - PASS_ENDLINE_MARGIN_X_M) {
+                pass_score *= PASS_BOUNDARY_MULT;
             }
 
             if (mate.role == RoleId::Goalkeeper) {
                 if (recv_space_dist < 6.5f || min_lane_dist < 3.5f) {
-                    pass_score *= 0.05f;
+                    pass_score *= PASS_GK_UNSAFE_MULT;
                 } else if (!(nearest_opp_dist < 3.5f && player.position.x * attack_dir < -14.0f)) {
-                    pass_score *= 0.22f;
+                    pass_score *= PASS_GK_UNPRESSED_MULT;
                 } else {
-                    pass_score *= 0.45f;
+                    pass_score *= PASS_GK_PRESSED_MULT;
                 }
             }
-            if (j == state.ball.last_touch_slot && nearest_opp_dist > 4.0f) {
-                pass_score *= 0.78f;
+            // Stage 5B: Real anti-ping-pong penalty against instant return pass to the last passer
+            const bool recent_pass_return = (j == state.last_passer_slot) &&
+                                            (state.tick >= state.last_pass_received_tick) &&
+                                            ((state.tick - state.last_pass_received_tick) <= ANTI_PING_PONG_WINDOW_TICKS);
+            if (recent_pass_return) {
+                if (nearest_opp_dist > ANTI_PING_PONG_CLEAR_DIST_M) {
+                    pass_score *= ANTI_PING_PONG_UNPRESSED_MULT;
+                } else if (nearest_opp_dist > ANTI_PING_PONG_TIGHT_DIST_M) {
+                    pass_score *= ANTI_PING_PONG_LIGHT_PRESS_MULT;
+                }
             }
 
             if (pass_score > best_pass_score) {
@@ -208,7 +366,6 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
         // 3. Dribble Utility (8 radial direction rays)
         float best_dribble_score = 0.0f;
         Vec2 best_dribble_dir{attack_dir, 0.0f};
-        constexpr float TWO_PI = 6.28318530718f;
 
         if (!is_gk) {
             const auto& nearest_def = state.players[nearest_opp_slot];
@@ -220,12 +377,12 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
             for (int k = 0; k < 8; ++k) {
                 const float angle = static_cast<float>(k) * (TWO_PI / 8.0f);
                 const Vec2 dir{fm::math::cos(angle), fm::math::sin(angle)};
-                const Vec2 ray_end = player.position + dir * 8.0f;
+                const Vec2 ray_end = player.position + dir * DRIBBLE_RAY_LENGTH_M;
 
                 float boundary_factor = 1.0f;
-                if (fm::math::fabs(ray_end.x) > Pitch::HALF_LENGTH - 3.0f ||
-                    fm::math::fabs(ray_end.y) > Pitch::HALF_WIDTH - 3.0f) {
-                    boundary_factor = 0.15f;
+                if (fm::math::fabs(ray_end.x) > Pitch::HALF_LENGTH - DRIBBLE_BOUNDARY_MARGIN_M ||
+                    fm::math::fabs(ray_end.y) > Pitch::HALF_WIDTH - DRIBBLE_BOUNDARY_MARGIN_M) {
+                    boundary_factor = DRIBBLE_BOUNDARY_MULT;
                 }
 
                 float min_corridor = 1e9f;
@@ -239,7 +396,7 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
 
                 const float open_space = std::clamp((min_corridor - 1.2f) / 5.5f, 0.0f, 1.0f);
                 const float goal_align = 0.50f * (dir.x * attack_dir + 1.0f);
-                const float ray_score = (0.48f * open_space + 0.32f * goal_align + 0.20f * skill_edge) * boundary_factor;
+                const float ray_score = (DRIBBLE_SPACE_WEIGHT * open_space + DRIBBLE_GOAL_WEIGHT * goal_align + DRIBBLE_SKILL_WEIGHT * skill_edge) * boundary_factor;
 
                 if (ray_score > best_dribble_score) {
                     best_dribble_score = ray_score;
@@ -247,30 +404,42 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
                 }
             }
 
-            if (nearest_opp_dist > 4.2f && player.position.x * attack_dir < 20.0f) {
-                best_dribble_score = std::min(0.84f, best_dribble_score + 0.14f);
-            } else if (player.position.x * attack_dir >= 31.0f) {
-                best_dribble_score *= 0.70f;
-            } else if (player.position.x * attack_dir >= 26.0f) {
-                best_dribble_score *= 0.80f;
+            if (nearest_opp_dist > DRIBBLE_OPEN_SPACE_OPP_DIST_M && player.position.x * attack_dir < PASS_BUILDUP_ATT_X_M) {
+                const float space_scale = 1.0f - 0.25f * tactics.tempo;
+                best_dribble_score = std::min(DRIBBLE_OPEN_SPACE_CAP, best_dribble_score + DRIBBLE_OPEN_SPACE_BONUS * space_scale);
+            } else if (player.position.x * attack_dir >= DRIBBLE_BOX_DEEP_X_M) {
+                best_dribble_score *= DRIBBLE_BOX_DEEP_MULT;
+            } else if (player.position.x * attack_dir >= DRIBBLE_BOX_EDGE_X_M) {
+                best_dribble_score *= DRIBBLE_BOX_EDGE_MULT;
             }
+            best_dribble_score = std::max(0.05f, best_dribble_score - DRIBBLE_DIRECT_PENALTY * direct_delta);
         } else {
             best_dribble_score = 0.05f;
         }
 
         // 4. Hold / Shield Utility
-        float u_shield = is_gk ? 0.05f : 0.32f;
-        if (!is_gk && best_pass_openness < 0.38f && nearest_opp_dist < 3.6f) {
-            u_shield += 0.52f * (1.0f - best_pass_openness / 0.38f) * std::clamp(1.0f - nearest_opp_dist / 3.6f, 0.0f, 1.0f);
+        float u_shield = is_gk ? SHIELD_GK_BASE : SHIELD_BASE;
+        if (!is_gk && best_pass_openness < SHIELD_PRESS_OPENNESS_CUTOFF && nearest_opp_dist < SHIELD_PRESS_DIST_M) {
+            u_shield += SHIELD_PRESS_BONUS
+                      * (1.0f - best_pass_openness / SHIELD_PRESS_OPENNESS_CUTOFF)
+                      * std::clamp(1.0f - nearest_opp_dist / SHIELD_PRESS_DIST_M, 0.0f, 1.0f);
         }
         if (!is_gk) {
-            u_shield = std::max(0.02f, u_shield - 0.12f * tempo_delta);
+            u_shield = std::max(0.02f, u_shield - SHIELD_TEMPO_PENALTY * tempo_delta - SHIELD_DIRECT_PENALTY * direct_delta);
+            // Decay prolonged shielding so trapped carriers turn, dribble out, or release instead of stalling
+            if (player.shield_hold_ticks > SHIELD_DECAY_START_TICKS) {
+                const float decay_frac = std::clamp(
+                    static_cast<float>(player.shield_hold_ticks - SHIELD_DECAY_START_TICKS)
+                    / static_cast<float>(SHIELD_DECAY_SPAN_TICKS),
+                    0.0f, 1.0f);
+                u_shield = u_shield * (1.0f - decay_frac) + 0.02f * decay_frac;
+            }
         }
         if (u_shoot > 0.0f) {
-            u_shoot = std::clamp(u_shoot + 0.08f * tempo_delta, 0.0f, 1.0f);
+            u_shoot = std::clamp(u_shoot + SHOOT_TEMPO_BONUS * tempo_delta, 0.0f, 1.0f);
         }
         if (best_pass_slot >= 0) {
-            best_pass_score = std::clamp(best_pass_score + 0.08f * tempo_delta, 0.0f, 1.2f);
+            best_pass_score = std::clamp(best_pass_score + PASS_TEMPO_BONUS * tempo_delta + PASS_DIRECT_SCORE_BONUS * direct_delta, 0.0f, 1.25f);
         }
 
         const float score_shoot   = (u_shoot > 0.0f) ? (u_shoot + state.rng.next_gaussian(0.0f, sigma_decisions)) : -10.0f;
@@ -283,23 +452,37 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
             player.action_target_slot = -1;
             player.action_target_pos = target_goal;
             player.move_target = player.position;
+            player.carry_commit_ticks = 0;
         } else if (score_pass >= score_dribble && score_pass >= score_shield) {
             player.current_action = ActionType::Pass;
             player.action_target_slot = best_pass_slot;
             player.action_target_pos = state.players[static_cast<std::size_t>(best_pass_slot)].position;
             player.move_target = player.position;
+            player.carry_commit_ticks = 0;
         } else if (score_dribble >= score_shield) {
             player.current_action = ActionType::Dribble;
             player.action_target_slot = -1;
-            Vec2 dribble_target = player.position + best_dribble_dir * 6.0f;
+            Vec2 dribble_target = player.position + best_dribble_dir * DRIBBLE_TARGET_DIST_M;
             dribble_target.x = std::clamp(dribble_target.x, -Pitch::HALF_LENGTH + 2.5f, Pitch::HALF_LENGTH - 2.5f);
             dribble_target.y = std::clamp(dribble_target.y, -Pitch::HALF_WIDTH + 2.5f, Pitch::HALF_WIDTH - 2.5f);
             player.action_target_pos = dribble_target;
             player.move_target = dribble_target;
+            if (!is_gk && nearest_opp_dist > DRIBBLE_OPEN_SPACE_OPP_DIST_M) {
+                const float carry_scale = (1.15f - 0.50f * tactics.tempo) * (1.10f - 0.30f * directness);
+                const float skill_scale = 0.85f + 0.30f * player.attrs.norm(player.attrs.dribbling);
+                const float raw_ticks = static_cast<float>(CARRY_COMMIT_BASE_TICKS) * carry_scale * skill_scale;
+                player.carry_commit_ticks = static_cast<uint16_t>(std::clamp(
+                    raw_ticks,
+                    static_cast<float>(CARRY_COMMIT_MIN_TICKS),
+                    static_cast<float>(CARRY_COMMIT_MAX_TICKS)));
+            } else {
+                player.carry_commit_ticks = 0;
+            }
         } else {
             player.current_action = ActionType::Shield;
             player.action_target_slot = -1;
             player.move_target = player.position;
+            player.carry_commit_ticks = 0;
         }
         return;
     }
@@ -348,7 +531,8 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
             const auto& mate = state.players[static_cast<std::size_t>(j)];
             if (mate.action_cooldown_ticks > 0) continue;
             const float mate_dist_sq = (mate.position - intercept_pt).length_sq();
-            if (mate_dist_sq < my_dist_sq || (fm::math::fabs(mate_dist_sq - my_dist_sq) < 0.01f && j < static_cast<int8_t>(player_index))) {
+            const uint8_t mate_local = static_cast<uint8_t>(j % 11);
+            if (mate_dist_sq < my_dist_sq || (fm::math::fabs(mate_dist_sq - my_dist_sq) < 0.01f && mate_local < local_slot)) {
                 closer_mates++;
             }
         }
@@ -367,13 +551,15 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
         cover_target.x = std::clamp(anchor.x - attack_dir * pull_back, -Pitch::HALF_LENGTH + 3.5f, Pitch::HALF_LENGTH - 3.5f);
     }
     const float dist_from_anchor = (player.position - cover_target).length();
-    const float u_cover = 0.44f + 0.40f * std::clamp(dist_from_anchor / 12.0f, 0.0f, 1.0f) * (0.60f + 0.40f * player.attrs.norm(player.attrs.positioning));
+    const float u_cover = COVER_BASE
+                        + COVER_DIST_SCALE * std::clamp(dist_from_anchor / COVER_DIST_SPAN_M, 0.0f, 1.0f)
+                        * (0.60f + 0.40f * player.attrs.norm(player.attrs.positioning));
 
     if (!team_in_possession && state.ball.owner_slot >= 0) {
         const auto& carrier = state.players[static_cast<std::size_t>(state.ball.owner_slot)];
         const float my_dist = (player.position - carrier.position).length();
         const bool i_am_goal_side = (player.position.x - carrier.position.x) * attack_dir <= 0.5f;
-        const bool carrier_in_danger_zone = (carrier.position.x * attack_dir < -22.0f);
+        const bool carrier_in_danger_zone = (carrier.position.x * attack_dir < PRESS_DANGER_ZONE_ATT_X_M);
 
         int closer_defenders = 0;
         int closer_goal_side = 0;
@@ -382,7 +568,8 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
             if (j == static_cast<int8_t>(player_index)) continue;
             const auto& mate = state.players[static_cast<std::size_t>(j)];
             const float d = (mate.position - carrier.position).length();
-            if (d < my_dist || (fm::math::fabs(d - my_dist) < 0.01f && j < static_cast<int8_t>(player_index))) {
+            const uint8_t mate_local = static_cast<uint8_t>(j % 11);
+            if (d < my_dist || (fm::math::fabs(d - my_dist) < 0.01f && mate_local < local_slot)) {
                 closer_defenders++;
                 if ((mate.position.x - carrier.position.x) * attack_dir <= 0.5f) {
                     closer_goal_side++;
@@ -391,28 +578,34 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
         }
 
         float u_press = -10.0f;
-        const bool high_zone_press = (carrier.position.x * attack_dir > 5.0f && my_dist < 15.0f);
-        const int max_pressers = high_zone_press ? 3 : ((tactics.pressing_intensity >= 0.45f || my_dist < 8.5f) ? 2 : 1);
-        const bool goal_side_stop = (i_am_goal_side && closer_goal_side == 0 && my_dist < 14.0f && carrier_in_danger_zone);
+        const bool high_zone_press = (carrier.position.x * attack_dir > PRESS_HIGH_ZONE_ATT_X_M && my_dist < PRESS_HIGH_ZONE_DIST_M);
+        const int max_pressers = (high_zone_press && tactics.pressing_intensity >= 0.55f)
+            ? 2
+            : ((tactics.pressing_intensity >= 0.72f) ? 2 : 1);
+        const bool goal_side_stop = (i_am_goal_side && closer_goal_side == 0 && my_dist < PRESS_GOAL_SIDE_DIST_M && carrier_in_danger_zone);
         if (closer_defenders < max_pressers || goal_side_stop) {
-            const float dist_factor = std::clamp(1.0f - my_dist / 28.0f, 0.0f, 1.0f);
-            const float rank_bonus = (closer_defenders == 0 || goal_side_stop) ? 0.34f : ((closer_defenders == 1) ? 0.02f : -0.06f);
-            const float skill_press_bonus = 0.34f * (player.attrs.norm(player.attrs.positioning) + player.attrs.norm(player.attrs.pace));
+            const float dist_factor = std::clamp(1.0f - my_dist / PRESS_DIST_SPAN_M, 0.0f, 1.0f);
+            const float rank_bonus = (closer_defenders == 0 || goal_side_stop)
+                ? PRESS_RANK0_BONUS
+                : ((closer_defenders == 1) ? PRESS_RANK1_BONUS : PRESS_RANK2_BONUS);
+            const float skill_press_bonus = PRESS_SKILL_WEIGHT * (player.attrs.norm(player.attrs.positioning) + player.attrs.norm(player.attrs.pace));
             const float transition_press_bonus = (phase == TeamPhase::DefensiveTransition)
-                ? (0.12f * tactics.pressing_intensity)
+                ? (PRESS_TRANS_BONUS * tactics.pressing_intensity)
                 : 0.0f;
-            u_press = 0.04f + rank_bonus + skill_press_bonus + 0.34f * tactics.pressing_intensity * dist_factor + transition_press_bonus;
+            u_press = PRESS_BASE + rank_bonus + skill_press_bonus + PRESS_INTENSITY_WEIGHT * tactics.pressing_intensity * dist_factor + transition_press_bonus;
         }
 
         const float score_cover = u_cover + state.rng.next_gaussian(0.0f, sigma_decisions);
         const float score_press = (u_press > 0.0f) ? (u_press + state.rng.next_gaussian(0.0f, sigma_decisions)) : -10.0f;
 
         if (score_press > score_cover) {
-            // Engage goal-side in front of the carrier to block shot lanes and step into tackles
+            // Engage goal-side in front of the carrier to block shot lanes and step into tackles selectively
             Vec2 press_target = carrier.position + carrier.velocity * 0.20f - Vec2{attack_dir * 0.9f, 0.0f};
             press_target.x = std::clamp(press_target.x, -Pitch::HALF_LENGTH + 1.0f, Pitch::HALF_LENGTH - 1.0f);
             press_target.y = std::clamp(press_target.y, -Pitch::HALF_WIDTH + 1.0f, Pitch::HALF_WIDTH - 1.0f);
-            player.current_action = (my_dist < 1.8f) ? ActionType::Tackle : ActionType::Move;
+            player.current_action = (my_dist < PRESS_TACKLE_COMMIT_DIST_M && player.tackle_cooldown_ticks == 0)
+                ? ActionType::Tackle
+                : ActionType::Move;
             player.move_target = press_target;
         } else {
             player.current_action = ActionType::Move;
@@ -431,16 +624,19 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
         const auto& carrier = state.players[static_cast<std::size_t>(state.ball.owner_slot)];
         const float dist_anchor_carrier = (anchor - carrier.position).length();
         const float dist_player_carrier = (player.position - carrier.position).length();
+        const float support_dist = SUPPORT_DIST_BASE_M + SUPPORT_DIST_DIRECT_SPAN_M * directness;
 
         if (dist_anchor_carrier < 42.0f) {
             Vec2 dir_to_anchor = (anchor - carrier.position).normalized();
             if (dir_to_anchor.length_sq() < 0.01f) {
-                dir_to_anchor = Vec2{attack_dir, (player_index % 2 == 0) ? 0.7f : -0.7f}.normalized();
+                const float side = (((local_slot % 2) == 0) ? 0.7f : -0.7f) * attack_dir;
+                dir_to_anchor = Vec2{attack_dir, side}.normalized();
             }
-            support_target = carrier.position + dir_to_anchor * 12.0f + Vec2{attack_dir * 2.5f, 0.0f};
+            support_target = carrier.position + dir_to_anchor * support_dist + Vec2{attack_dir * (1.5f + 2.0f * directness), 0.0f};
             support_target.x = std::clamp(support_target.x, -Pitch::HALF_LENGTH + 3.0f, Pitch::HALF_LENGTH - 3.0f);
             support_target.y = std::clamp(support_target.y, -Pitch::HALF_WIDTH + 3.0f, Pitch::HALF_WIDTH - 3.0f);
-            u_support = 0.45f + 0.30f * std::clamp(1.0f - fm::math::fabs(dist_player_carrier - 12.0f) / 14.0f, 0.0f, 1.0f);
+            u_support = 0.45f + 0.30f * std::clamp(1.0f - fm::math::fabs(dist_player_carrier - support_dist) / 14.0f, 0.0f, 1.0f)
+                      - 0.06f * direct_delta;
         }
 
         const float carrier_forward = fm::math::cos(carrier.facing_rad) * attack_dir;
@@ -454,18 +650,21 @@ void evaluate_agent_utility(MatchState& state, uint8_t player_index, TeamPhase p
                 const float ox = state.players[static_cast<std::size_t>(o)].position.x * attack_dir;
                 if (ox > deepest_opp_att_x) deepest_opp_att_x = ox;
             }
+            const float run_depth = FORWARD_RUN_DEPTH_BASE_M + FORWARD_RUN_DEPTH_DIRECT_SPAN_M * directness;
             const float run_cap_att = std::min(Pitch::HALF_LENGTH - 10.5f, deepest_opp_att_x + 1.2f);
             const float desired_att_x = std::min(
-                std::max(anchor.x * attack_dir, carrier.position.x * attack_dir + 10.0f),
+                std::max(anchor.x * attack_dir, carrier.position.x * attack_dir + run_depth),
                 std::max(run_cap_att, carrier.position.x * attack_dir + 2.0f));
             run_target = Vec2{
                 std::clamp(desired_att_x * attack_dir,
                            -Pitch::HALF_LENGTH + 3.5f, Pitch::HALF_LENGTH - 10.0f),
                 std::clamp(anchor.y, -Pitch::HALF_WIDTH + 3.5f, Pitch::HALF_WIDTH - 3.5f)
             };
-            const float role_affinity = (player.role == RoleId::Forward || player.role == RoleId::Winger) ? 0.28f : 0.20f;
-            const float transition_run_bonus = (phase == TeamPhase::AttackingTransition) ? 0.14f : 0.0f;
-            u_forward_run = 0.28f + role_affinity + transition_run_bonus;
+            const float role_affinity = (player.role == RoleId::Forward || player.role == RoleId::Winger)
+                ? FORWARD_RUN_ROLE_ATT
+                : FORWARD_RUN_ROLE_MID;
+            const float transition_run_bonus = (phase == TeamPhase::AttackingTransition) ? FORWARD_RUN_TRANS_BONUS : 0.0f;
+            u_forward_run = FORWARD_RUN_BASE + role_affinity + transition_run_bonus + FORWARD_RUN_DIRECT_AFFINITY_SPAN * direct_delta;
         }
     }
 

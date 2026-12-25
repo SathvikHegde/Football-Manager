@@ -64,6 +64,8 @@ struct MatchState {
     bool open_play_pass_active{false};
     int8_t shot_shooter_slot{-1};
     int8_t pass_target_slot{-1};
+    int8_t last_passer_slot{-1};           // Slot that passed the ball to the current carrier (anti-ping-pong)
+    uint32_t last_pass_received_tick{0};   // Tick when the current carrier received that pass
     uint32_t shot_fired_tick{0};
     Vec2 shot_gk_start_pos{0.0f, 0.0f};
     Vec2 shot_origin{0.0f, 0.0f};
