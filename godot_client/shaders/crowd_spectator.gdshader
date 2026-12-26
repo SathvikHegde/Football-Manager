@@ -74,8 +74,10 @@ void fragment() {
 	vec3 base_col;
 	float rough = 0.86;
 	if (v_part >= 0.80) {
-		// Head: smooth hair cap above upper portion
-		float hair_mask = step(0.58 + 0.10 * fract(v_seed2 * 5.7), v_arm_t);
+		// Head: smooth derivative-antialiased hair cap above upper portion
+		float hair_edge = 0.58 + 0.10 * fract(v_seed2 * 5.7);
+		float hair_aa = max(fwidth(v_arm_t) * 0.75, 0.04);
+		float hair_mask = smoothstep(hair_edge - hair_aa, hair_edge + hair_aa, v_arm_t);
 		float bald_chance = step(0.88, fract(v_phase * 2.13));
 		base_col = mix(skin, hair, hair_mask * (1.0 - bald_chance));
 		rough = 0.72;

@@ -6,7 +6,7 @@ uniform float golden_factor : hint_range(0.0, 1.0) = 0.0;
 uniform float rain_factor : hint_range(0.0, 1.0) = 0.0;
 uniform float cinema_factor : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 flare_tint : source_color = vec3(0.74, 0.88, 1.0);
-uniform float ca_strength = 0.0011;
+uniform float ca_strength = 0.00045;
 uniform float vignette_strength = 0.14;
 
 // xy = screen UV (0..1), z = edge fade visibility (0..1), w = flare intensity (0..1)

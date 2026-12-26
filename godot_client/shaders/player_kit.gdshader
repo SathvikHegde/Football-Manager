@@ -189,9 +189,15 @@ vec3 _eval_shirt_pattern(vec3 p, float back_number_mask, out float is_trim_overl
 			* (1.0 - smoothstep(bar_h - aa_s, bar_h + aa_s, abs(sp.y)));
 		vec2 dp = sp - vec2(-0.068, 0.0);
 		float diamond = 1.0 - smoothstep(0.017 - aa_s, 0.017 + aa_s, abs(dp.x) + abs(dp.y));
+		float g_phase = (sp.x + 0.042) * 26.0;
+		float g_fw = clamp(fwidth(g_phase), 0.02, 0.50);
+		float g_frac = fract(g_phase);
+		float g_bar = smoothstep(0.24 - g_fw, 0.24 + g_fw, g_frac) * (1.0 - smoothstep(1.0 - g_fw, 1.0, g_frac));
+		float g_fade = 1.0 - smoothstep(0.28, 0.65, fwidth(g_phase));
+		float g_mask = mix(0.72, g_bar, g_fade);
 		float glyph_line = (1.0 - smoothstep(0.0095 - aa_s, 0.0095 + aa_s, abs(sp.y - 0.002)))
 			* smoothstep(-0.042, -0.038, sp.x) * (1.0 - smoothstep(0.082, 0.086, sp.x))
-			* step(0.24, fract((sp.x + 0.042) * 26.0));
+			* g_mask;
 		float glyph_sub = (1.0 - smoothstep(0.0035 - aa_s, 0.0035 + aa_s, abs(sp.y + 0.015)))
 			* smoothstep(-0.042, -0.038, sp.x) * (1.0 - smoothstep(0.064, 0.067, sp.x));
 		float mark = clamp(max(diamond, max(glyph_line, glyph_sub)), 0.0, 1.0);

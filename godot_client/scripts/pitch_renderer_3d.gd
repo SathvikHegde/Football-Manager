@@ -85,6 +85,8 @@ func _ready() -> void:
 
 	if weather_controller:
 		weather_controller.setup(world_env, sun_light, stadium)
+		if camera_rig and weather_controller.has_method("set_camera_rig"):
+			weather_controller.set_camera_rig(camera_rig)
 		if not weather_controller.weather_changed.is_connected(_on_weather_changed):
 			weather_controller.weather_changed.connect(_on_weather_changed)
 

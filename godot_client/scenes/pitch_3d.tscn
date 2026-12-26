@@ -175,11 +175,15 @@ transform = Transform3D(0.848048, -0.417582, 0.32625, 0, 0.615661, 0.788011, -0.
 light_color = Color(1, 0.98, 0.94, 1)
 light_energy = 1.25
 shadow_enabled = true
-shadow_bias = 0.05
+shadow_bias = 0.025
+shadow_normal_bias = 1.15
 shadow_blur = 1.5
 directional_shadow_mode = 2
+directional_shadow_split_1 = 0.08
+directional_shadow_split_2 = 0.22
+directional_shadow_split_3 = 0.48
 directional_shadow_blend_splits = true
-directional_shadow_max_distance = 160.0
+directional_shadow_max_distance = 105.0
 
 [node name="SurroundGround" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.05, 0)

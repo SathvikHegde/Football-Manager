@@ -101,7 +101,7 @@ void fragment() {
 	if (cam_dist > 44.5) {
 		discard;
 	}
-	float dist_fade = 1.0 - smoothstep(26.0, 44.0, cam_dist);
+	float dist_fade = 1.0 - smoothstep(20.0, 44.0, cam_dist);
 	if (dist_fade <= 0.01) {
 		discard;
 	}
@@ -185,10 +185,15 @@ void fragment() {
 		discard;
 	}
 
+	// Derivative-aware distance fade prevents moire shimmering & softens blades into turf
+	float blade_fw = max(fwidth(sample_p.x), fwidth(sample_p.y));
+	float micro_fade = 1.0 - smoothstep(0.016, 0.055, blade_fw);
+	float edge_soft = mix(0.14, 0.04, micro_fade);
+
 	float taper1 = pow(clamp(1.0 - layer_t / max(max_h, 0.06), 0.0, 1.0), 0.72);
 	float r1 = mix(0.095, 0.44, taper1);
 	float d1 = length(cell_f - jitter);
-	float m1 = 1.0 - smoothstep(r1 - 0.11, r1 + 0.04, d1);
+	float m1 = 1.0 - smoothstep(r1 - 0.11 - edge_soft * 0.4, r1 + edge_soft, d1);
 
 	float h2_max = (0.42 + 0.60 * h_cell2) * dist_fade * (1.0 - wear_mask * 0.78) * (1.0 - scuff_flat * 0.88) * (1.0 - flat_amt * 0.68);
 	float m2 = 0.0;
@@ -196,13 +201,10 @@ void fragment() {
 		float taper2 = pow(clamp(1.0 - layer_t / max(h2_max, 0.06), 0.0, 1.0), 0.72);
 		float r2 = mix(0.085, 0.40, taper2);
 		float d2 = length(cell2_f - jitter2);
-		m2 = 1.0 - smoothstep(r2 - 0.10, r2 + 0.04, d2);
+		m2 = 1.0 - smoothstep(r2 - 0.10 - edge_soft * 0.4, r2 + edge_soft, d2);
 	}
 
-	// Derivative-aware distance fade prevents moire shimmering on distant grass shells
-	float blade_fw = max(fwidth(sample_p.x), fwidth(sample_p.y));
-	float micro_fade = 1.0 - smoothstep(0.025, 0.085, blade_fw);
-	float blade_density = max(m1, m2) * mix(0.58, 1.0, micro_fade);
+	float blade_density = max(m1, m2) * mix(0.50, 1.0, micro_fade);
 	float alpha = blade_density * dist_fade;
 
 	if (alpha < 0.36) {
@@ -226,11 +228,12 @@ void fragment() {
 		turf = mix(turf, mud_col, clamp(scuff.r * 0.72, 0.0, 0.74));
 	}
 
-	// Balanced root-to-tip self-shadowing AO so grass matches flat turf brightness seamlessly
-	float blade_ao = mix(0.60, 1.18, layer_t) * (1.0 - entity_ao * (1.0 - layer_t * 0.45));
+	// Balanced root-to-tip self-shadowing AO that converges to 1.0 with distance so shells melt seamlessly
+	float shell_vis = smoothstep(0.0, 0.65, dist_fade) * mix(0.42, 1.0, micro_fade);
+	float blade_ao = mix(1.0, mix(0.66, 1.16, layer_t), shell_vis) * (1.0 - entity_ao * (1.0 - layer_t * 0.45));
 	turf *= blade_ao;
-	turf *= mix(0.92, 1.08, h_cell * 0.6 + h_cell2 * 0.4);
-	turf += vec3(0.014, 0.030, 0.005) * layer_t * (0.5 + 0.5 * h_cell) * (1.0 - wear_mask);
+	turf *= mix(1.0, mix(0.92, 1.08, h_cell * 0.6 + h_cell2 * 0.4), shell_vis);
+	turf += vec3(0.014, 0.030, 0.005) * layer_t * (0.5 + 0.5 * h_cell) * (1.0 - wear_mask) * shell_vis;
 
 	// Paint crisp FIFA white lines directly onto grass blades
 	float white_mask = inside_field ? pitch_line_mask(p) : 0.0;
@@ -249,5 +252,5 @@ void fragment() {
 	SPECULAR = mix(mix(0.18, 0.44, wetness), 0.22, white_mask);
 	ALPHA = alpha;
 	ALPHA_SCISSOR_THRESHOLD = 0.40;
-	ALPHA_ANTIALIASING_EDGE = 0.24;
+	ALPHA_ANTIALIASING_EDGE = 0.28;
 }

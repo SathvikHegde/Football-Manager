@@ -62,8 +62,11 @@ void fragment() {
 	vec2 rotated = vec2(v_net_uv.x + v_net_uv.y, v_net_uv.x - v_net_uv.y) * 0.70710678;
 	vec2 grid = abs(fract(rotated / cell_size + 0.5) - 0.5) * cell_size;
 	float d = min(grid.x, grid.y);
-	float aa = max(fwidth(d), 0.004);
-	float strand = 1.0 - smoothstep(line_thickness - aa, line_thickness + aa, d);
+	float aa = max(fwidth(d), 0.003);
+	// Energy-conserving anti-aliasing prevents sub-pixel moire while keeping distant nets translucent
+	float eff_thick = max(line_thickness, aa * 0.85);
+	float energy_scale = clamp(line_thickness / eff_thick, 0.32, 1.0);
+	float strand = (1.0 - smoothstep(eff_thick - aa * 0.85, eff_thick + aa * 0.85, d)) * energy_scale;
 
 	// Subtle grazing Fresnel sheen so floodlights highlight the white twine against night crowds
 	float fresnel = pow(1.0 - clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0), 2.2);

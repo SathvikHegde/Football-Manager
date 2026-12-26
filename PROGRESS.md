@@ -1,6 +1,6 @@
 # Football Manager - Build & Stage Progress
 
-- **Current Status:** Stage 5E COMPLETE — **`fm_core` `0.6.0` RELEASE LOCK** (Bit-Identical Hot-Loop Optimizations, `0` steady-state heap allocs in `step_tick()`, Full `0.6.0` Realism Re-Calibration passing `16/16` Primary Headline Bands across Equal/Lead/Mixed + `17/18` Secondary Real-Football Bands, `1,000`-Match Symmetry Audit `377/253/370`, `65/65` `ctest` in Release & Debug, FNV-1a hash `0xc39a06ab8c98b2cbULL`). Stage 4.7C visual client on **Godot `4.8-stable`** synced cleanly.
+- **Current Status:** Stage 5E COMPLETE — **`fm_core` `0.6.0` RELEASE LOCK** (Bit-Identical Hot-Loop Optimizations, `0` steady-state heap allocs in `step_tick()`, Full `0.6.0` Realism Re-Calibration passing `16/16` Primary Headline Bands across Equal/Lead/Mixed + `17/18` Secondary Real-Football Bands, `1,000`-Match Symmetry Audit `377/253/370`, `65/65` `ctest` in Release & Debug, FNV-1a hash `0xc39a06ab8c98b2cbULL`). **Stage 4.8A COMPLETE** (`godot_client/` only, Godot `4.8-stable` Forward+: TAA/FXAA + `aa_mode` pref, camera-aware tight PSSM shadows + `SOFT_*` filters, anti-moire shaders, `player.fbx` auto-LODs disabled; `fm_core` untouched).
 - **Godot Setup:** Godot 4.8-stable (`C:\Programs\Godot\Godot_v4.8-stable_win64_console.exe`).
 - **godot-cpp:** `gdextension/godot-cpp` with `GODOTCPP_USE_STATIC_CPP=OFF` (`/MD`/`/MDd`).
 
@@ -23,6 +23,30 @@ cmd.exe /c "call `"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxi
 & "C:\Programs\Godot\Godot_v4.8-stable_win64_console.exe" --headless --path godot_client --quit-after 30
 & "C:\Programs\Godot\Godot_v4.8-stable_win64_console.exe" --path godot_client
 ```
+
+### Stage 4.8A Summary (Anti-Aliasing, Shadow Tightening, Anti-Moire Shaders & Hero LOD Hygiene — `godot_client/` only)
+- **Zero Backend Changes:** `git diff core/ gdextension/ cli_harness/ tests/` is empty (`fm_core` `0.6.0`, `65/65` `ctest`, hash `0xc39a06ab8c98b2cbULL` untouched).
+- **AA & Scaling Benchmark (`1280×720`, `VSYNC_DISABLED`, Godot `4.8-stable` Forward+, Intel Arc 130V):**
+  - `Ultra Day` / `Ultra Night Rain`: `baseline MSAA_4X` `13.84 ms (72.2 FPS)` / `17.78 ms (56.3 FPS)`, **`TAA only` (`MSAA_DISABLED` + TAA)** **`14.28 ms (70.0 FPS)` / `15.91 ms (62.9 FPS)`**, `MSAA_2X + TAA` `14.67 ms` / `17.77 ms`, `SMAA only` `12.56 ms` / `14.99 ms`, `MSAA_2X + SMAA` `13.79 ms` / `16.25 ms`, `MSAA_4X + SMAA` `14.40 ms` / `17.68 ms`, `MSAA_4X + FXAA` `14.21 ms` / `17.53 ms`.
+  - **Chosen Strategy:** `TAA only` beat `MSAA_4X + SMAA` and `MSAA_2X + TAA` in both shader-edge smoothness (white pitch lines, mowing stripes, grass shells, goal-net twine, rain droplets, wet specular) and `Night Rain` performance (`-1.87 ms` vs baseline!). Fast `52.1 m/s` shots showed zero double-image ball ghosting and crisp back-of-shirt numbers; minor note: when `L IDs` (`Label3D`) are on, alpha-blended floating labels moving rapidly across pixels can show a faint `1–2 px` TAA reprojection soften (unaffected in `Cinema Mode` or with `L IDs` off).
+  - **Godot `4.8` Scaling Finding:** `SCALING_3D_MODE_FSR2` with `scaling_3d_scale = 1.25` emits `WARNING: FSR, MetalFX, and nearest-neighbor 3D resolution scaling are not designed for downsampling. Falling back to bilinear 3D resolution scaling.` Kept `SCALING_3D_MODE_BILINEAR` at `1.25×` on `Extreme`.
+- **Graphics Settings & Shadow Tightening (`graphics_settings_3d.gd`, `weather_lighting_controller.gd`, `pitch_renderer_3d.gd`, `pitch_3d.tscn`):**
+  - Preserved `QualityPreset` indices `0..3` (`Medium`/`High`/`Ultra`/`Extreme`); added backward-compatible `aa_mode` config key (`"auto"` default, plus `"taa"`, `"smaa"`, `"fxaa"`, `"off"`) in `user://graphics_prefs.cfg` (`AA_MODE_CHECK=PASS`).
+  - Defaults: `Medium` (`MSAA_DISABLED`, `FXAA`, `1024` atlas, `SOFT_LOW`, `110/150 m`), `High` (`MSAA_DISABLED`, `TAA`, `2048`, `SOFT_MEDIUM`, `110/150 m`), `Ultra` (`MSAA_DISABLED`, `TAA`, `4096`, `SOFT_HIGH`, `105/155 m`), `Extreme` (`MSAA_DISABLED`, `TAA`, `1.25×` Bilinear, `4096`, `SOFT_HIGH`, `100/160 m`).
+  - Tuned PSSM 4-split fractions (`0.08 / 0.22 / 0.48`), `directional_shadow_blend_splits = true`, `shadow_bias = 0.025`, `shadow_normal_bias = 1.15`, and added camera-aware `directional_shadow_max_distance` expansion (`100–110 m` tight in `Broadcast`/`Behind Goal`/`Replay`, `150–160 m` wide in `Tactical 3D`/`Free Orbit`/`IntroFlyover` — verified `155.0 m` in `Tactical 3D` on `Ultra`).
+- **Anti-Moire Shaders & Hero LOD Hygiene:**
+  - `grass_shell.gdshader`: Widened `dist_fade` (`20–44 m`), tightened `micro_fade` (`fwidth` `0.016–0.055`), softened distant blade edge width, increased `ALPHA_ANTIALIASING_EDGE` to `0.28`, and converged `blade_ao`/brightness noise/tip tint cleanly toward `1.0` with distance so the grass-shell transition ring melts invisibly into `pitch_surface.gdshader`.
+  - `goal_net.gdshader`: Derivative minimum strand width (`eff_thick = max(line_thickness, aa * 0.85)`) with energy-conserving alpha attenuation (`clamp(line_thickness / eff_thick, 0.32, 1.0)`).
+  - `player_kit.gdshader` & `crowd_spectator.gdshader`: Replaced raw `step()` calls on the procedural sponsor glyph and crowd hair cap with `fwidth`-aware `smoothstep()`.
+  - `broadcast_lens.gdshader`: Reduced edge chromatic aberration `ca_strength` from `0.0011` → `0.00045`.
+  - `player.fbx.import`: Set `meshes/generate_lods=false` and re-imported via `--headless --import --quit` (note Godot 4.8 also appended default PNG import params to `player_0/3/4.png.import` and `.uid` sidecars).
+- **Before → After Uncapped Forward+ Benchmarks (`1280×720`, `VSYNC_DISABLED`, Intel Arc 130V):**
+  - `Medium Day`: `5.34 → 4.44 ms` (`187.3 → 225.3 FPS`, target `≤ 8.3 ms`)
+  - `High Day / Night`: `9.78 → 10.10 ms` (`99.0 FPS`) / `10.45 → 9.90 ms` (`101.0 FPS`, target `≤ 13.3 ms`)
+  - `Ultra Day / Golden Hour / Night / Night Rain`: `15.46 → 12.43 ms` (`80.4 FPS`) / `14.18 ms` (`70.5 FPS`) / `14.09 → 14.06 ms` (`71.1 FPS`) / `15.23 → 14.74 ms` (`67.9 FPS`, target `≤ 18.2 ms`)
+  - `Extreme Day / Night / Night Rain`: `19.90 → 18.66 ms` (`53.6 FPS`) / `21.52 → 20.55 ms` (`48.7 FPS`) / `22.93 → 21.74 ms` (`46.0 FPS`, target `≤ 25.0 ms`)
+- **Verification:** Headless smoke test (`--headless --path godot_client --quit-after 30`) exited `0` (`seed=12345`, `ticks=118800`, `final=3-2`, `219.4 ms`, zero warnings/errors/leaked RIDs); `aa_mode` unit check passed; visually verified Forward+ screenshots + 2×/3× zoomed crops across `Daylight`, `Golden Hour` (soft non-aliased roof-truss shadows, expanded `155 m` `Tactical 3D` frustum), `Floodlit Night`, `Night Rain` (`Behind Goal` smooth diamond twine & back goal line), `Extreme`, `Medium`, fast shot `52.1 m/s` sequence, and `2D Classic` (`F5`) parity.
+- **Handoff Note for Stage 4.8B:** Next session implements guarded Catmull-Rom spline interpolation + bounce guard + analytic velocity derivative (`match_playback_controller.gd`), explicit lockstep `camera_rig.step_camera(delta)` (`camera_rig_3d.gd`), damped `visual_yaw` + turn banking (`player_visual_3d.gd`), and stride-synced visual dribble offset (`pitch_renderer_3d.gd`).
 
 ### Stage 5E Summary (Hot-Loop Optimization, Full `0.6.0` Re-Calibration & Release Lock — `core/` `0.6.0`)
 - **Version & Determinism Hash Lock (`core/include/fm/engine/version.hpp`, `tests/test_determinism.cpp`):**

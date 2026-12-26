@@ -248,6 +248,7 @@ const PRESET_PARAMS: Dictionary = {
 var world_env: WorldEnvironment = null
 var sun_light: DirectionalLight3D = null
 var stadium: Node = null
+var camera_rig: Node = null
 var reflection_probe: ReflectionProbe = null
 var cones_root: Node3D = null
 var cone_meshes: Array[MeshInstance3D] = []
@@ -256,6 +257,39 @@ var cone_mats: Array[ShaderMaterial] = []
 var current_preset: WeatherPreset = WeatherPreset.CRISP_DAYLIGHT
 var current_quality_cfg: Dictionary = {}
 var current_wetness: float = 0.0
+var wide_shadow_mode: bool = false
+
+func _process(_delta: float) -> void:
+	_sync_shadow_distance_from_camera()
+
+func set_camera_rig(p_camera_rig: Node) -> void:
+	camera_rig = p_camera_rig
+	_sync_shadow_distance_from_camera()
+
+func set_wide_shadow_mode(wide: bool) -> void:
+	if wide_shadow_mode == wide:
+		return
+	wide_shadow_mode = wide
+	_apply_shadow_distance()
+
+func _sync_shadow_distance_from_camera() -> void:
+	if not camera_rig or not is_instance_valid(camera_rig):
+		return
+	var replay_on := bool(camera_rig.get("replay_cam_active"))
+	var flyover_on := bool(camera_rig.get("flyover_override_active"))
+	var cam_mode := int(camera_rig.get("current_mode"))
+	# Expand shadow frustum only for wide angles (Tactical 3D=1, Free Orbit=3, IntroFlyover)
+	var want_wide := (not replay_on) and (flyover_on or cam_mode == 1 or cam_mode == 3)
+	if want_wide != wide_shadow_mode:
+		wide_shadow_mode = want_wide
+		_apply_shadow_distance()
+
+func _apply_shadow_distance() -> void:
+	if not sun_light:
+		return
+	var tight_d := float(current_quality_cfg.get("shadow_max_dist", 105.0))
+	var wide_d := float(current_quality_cfg.get("shadow_max_dist_wide", 155.0))
+	sun_light.directional_shadow_max_distance = wide_d if wide_shadow_mode else tight_d
 
 func _exit_tree() -> void:
 	if reflection_probe and is_instance_valid(reflection_probe):
@@ -474,7 +508,15 @@ func _apply_current_state(rebake_probe: bool) -> void:
 		sun_light.shadow_blur = float(p["shadow_blur"])
 		sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		sun_light.directional_shadow_blend_splits = true
-		sun_light.directional_shadow_max_distance = 160.0
+		sun_light.directional_shadow_split_1 = 0.08
+		sun_light.directional_shadow_split_2 = 0.22
+		sun_light.directional_shadow_split_3 = 0.48
+		sun_light.shadow_bias = 0.025
+		sun_light.shadow_normal_bias = 1.15
+		_apply_shadow_distance()
+		if not headless:
+			var soft_q := int(cfg.get("shadow_soft_quality", RenderingServer.SHADOW_QUALITY_SOFT_HIGH)) as RenderingServer.ShadowQuality
+			RenderingServer.directional_soft_shadow_filter_set_quality(soft_q)
 
 	if stadium:
 		var fl_power := float(p["floodlight_power"])

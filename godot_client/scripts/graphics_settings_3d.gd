@@ -11,8 +11,11 @@ enum QualityPreset {
 const PREFS_PATH: String = "user://graphics_prefs.cfg"
 const SECTION_NAME: String = "graphics"
 const KEY_PRESET: String = "preset"
+const KEY_AA_MODE: String = "aa_mode"
 const SECTION_PRESENTATION: String = "presentation"
 const KEY_INTRO_FLYOVER: String = "intro_flyover"
+
+const AA_MODES: Array[String] = ["auto", "taa", "smaa", "fxaa", "off"]
 
 const PRESET_NAMES: Array[String] = ["Medium", "High", "Ultra", "Extreme"]
 const PRESET_SHORT_NAMES: Array[String] = ["Med", "High", "Ultra", "Max"]
@@ -20,7 +23,13 @@ const PRESET_SHORT_NAMES: Array[String] = ["Med", "High", "Ultra", "Max"]
 const PRESET_CONFIGS: Dictionary = {
 	QualityPreset.MEDIUM: {
 		"shadow_atlas_size": 1024,
+		"shadow_max_dist": 110.0,
+		"shadow_max_dist_wide": 150.0,
+		"shadow_soft_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 		"msaa_3d": Viewport.MSAA_DISABLED,
+		"use_taa": false,
+		"screen_space_aa": Viewport.SCREEN_SPACE_AA_FXAA,
+		"scaling_3d_mode": Viewport.SCALING_3D_MODE_BILINEAR,
 		"scaling_3d_scale": 1.0,
 		"ssao_enabled": false,
 		"ssil_enabled": false,
@@ -44,7 +53,13 @@ const PRESET_CONFIGS: Dictionary = {
 	},
 	QualityPreset.HIGH: {
 		"shadow_atlas_size": 2048,
-		"msaa_3d": Viewport.MSAA_2X,
+		"shadow_max_dist": 110.0,
+		"shadow_max_dist_wide": 150.0,
+		"shadow_soft_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
+		"msaa_3d": Viewport.MSAA_DISABLED,
+		"use_taa": true,
+		"screen_space_aa": Viewport.SCREEN_SPACE_AA_DISABLED,
+		"scaling_3d_mode": Viewport.SCALING_3D_MODE_BILINEAR,
 		"scaling_3d_scale": 1.0,
 		"ssao_enabled": true,
 		"ssil_enabled": false,
@@ -68,7 +83,13 @@ const PRESET_CONFIGS: Dictionary = {
 	},
 	QualityPreset.ULTRA: {
 		"shadow_atlas_size": 4096,
-		"msaa_3d": Viewport.MSAA_4X,
+		"shadow_max_dist": 105.0,
+		"shadow_max_dist_wide": 155.0,
+		"shadow_soft_quality": RenderingServer.SHADOW_QUALITY_SOFT_HIGH,
+		"msaa_3d": Viewport.MSAA_DISABLED,
+		"use_taa": true,
+		"screen_space_aa": Viewport.SCREEN_SPACE_AA_DISABLED,
+		"scaling_3d_mode": Viewport.SCALING_3D_MODE_BILINEAR,
 		"scaling_3d_scale": 1.0,
 		"ssao_enabled": true,
 		"ssil_enabled": true,
@@ -92,7 +113,14 @@ const PRESET_CONFIGS: Dictionary = {
 	},
 	QualityPreset.EXTREME: {
 		"shadow_atlas_size": 4096,
-		"msaa_3d": Viewport.MSAA_4X,
+		"shadow_max_dist": 100.0,
+		"shadow_max_dist_wide": 160.0,
+		"shadow_soft_quality": RenderingServer.SHADOW_QUALITY_SOFT_HIGH,
+		"msaa_3d": Viewport.MSAA_DISABLED,
+		"use_taa": true,
+		"screen_space_aa": Viewport.SCREEN_SPACE_AA_DISABLED,
+		# Godot 4.8 warns & falls back to bilinear when FSR2/FSR is used with scaling_3d_scale > 1.0.
+		"scaling_3d_mode": Viewport.SCALING_3D_MODE_BILINEAR,
 		"scaling_3d_scale": 1.25,
 		"ssao_enabled": true,
 		"ssil_enabled": true,
@@ -117,11 +145,16 @@ const PRESET_CONFIGS: Dictionary = {
 }
 
 var current_preset: QualityPreset = QualityPreset.ULTRA
+var current_aa_mode: String = "auto"
 var intro_flyover_enabled: bool = true
 
 static func is_headless() -> bool:
 	var disp := DisplayServer.get_name().to_lower()
 	return disp == "headless" or OS.has_feature("headless")
+
+static func _sanitize_aa_mode(raw: String) -> String:
+	var lower := raw.strip_edges().to_lower()
+	return lower if lower in AA_MODES else "auto"
 
 func load_prefs() -> QualityPreset:
 	var default_preset := _detect_default_preset()
@@ -130,19 +163,31 @@ func load_prefs() -> QualityPreset:
 	if err == OK:
 		var saved := int(cfg.get_value(SECTION_NAME, KEY_PRESET, default_preset))
 		current_preset = clampi(saved, QualityPreset.MEDIUM, QualityPreset.EXTREME) as QualityPreset
+		current_aa_mode = _sanitize_aa_mode(str(cfg.get_value(SECTION_NAME, KEY_AA_MODE, "auto")))
 		intro_flyover_enabled = bool(cfg.get_value(SECTION_PRESENTATION, KEY_INTRO_FLYOVER, true))
 	else:
 		current_preset = default_preset
+		current_aa_mode = "auto"
 		intro_flyover_enabled = true
 	return current_preset
 
 func save_prefs() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value(SECTION_NAME, KEY_PRESET, int(current_preset))
+	cfg.set_value(SECTION_NAME, KEY_AA_MODE, current_aa_mode)
 	cfg.set_value(SECTION_PRESENTATION, KEY_INTRO_FLYOVER, intro_flyover_enabled)
 	var err := cfg.save(PREFS_PATH)
 	if err != OK:
 		push_warning("[GraphicsSettings3D] Failed to save prefs to %s (err=%d)" % [PREFS_PATH, err])
+
+func get_aa_mode() -> String:
+	return current_aa_mode
+
+func set_aa_mode(mode: String, persist: bool = true) -> String:
+	current_aa_mode = _sanitize_aa_mode(mode)
+	if persist:
+		save_prefs()
+	return current_aa_mode
 
 func is_intro_flyover_enabled() -> bool:
 	return intro_flyover_enabled
@@ -180,15 +225,42 @@ func apply_renderer_globals() -> void:
 	var cfg := get_config()
 	var atlas_size := int(cfg["shadow_atlas_size"])
 	RenderingServer.directional_shadow_atlas_set_size(atlas_size, true)
+	var soft_q := int(cfg.get("shadow_soft_quality", RenderingServer.SHADOW_QUALITY_SOFT_HIGH)) as RenderingServer.ShadowQuality
+	RenderingServer.directional_soft_shadow_filter_set_quality(soft_q)
+
+func _resolve_aa_settings(cfg: Dictionary) -> Dictionary:
+	var msaa := int(cfg.get("msaa_3d", Viewport.MSAA_DISABLED))
+	var use_taa := bool(cfg.get("use_taa", false))
+	var ssaa := int(cfg.get("screen_space_aa", Viewport.SCREEN_SPACE_AA_DISABLED))
+	match current_aa_mode:
+		"taa":
+			msaa = Viewport.MSAA_DISABLED
+			use_taa = true
+			ssaa = Viewport.SCREEN_SPACE_AA_DISABLED
+		"smaa":
+			msaa = Viewport.MSAA_4X if current_preset >= QualityPreset.ULTRA else (Viewport.MSAA_2X if current_preset == QualityPreset.HIGH else Viewport.MSAA_DISABLED)
+			use_taa = false
+			ssaa = Viewport.SCREEN_SPACE_AA_SMAA
+		"fxaa":
+			msaa = Viewport.MSAA_4X if current_preset >= QualityPreset.ULTRA else (Viewport.MSAA_2X if current_preset == QualityPreset.HIGH else Viewport.MSAA_DISABLED)
+			use_taa = false
+			ssaa = Viewport.SCREEN_SPACE_AA_FXAA
+		"off":
+			msaa = Viewport.MSAA_DISABLED
+			use_taa = false
+			ssaa = Viewport.SCREEN_SPACE_AA_DISABLED
+	return {"msaa_3d": msaa, "use_taa": use_taa, "screen_space_aa": ssaa}
 
 func apply_viewport_settings(vp: Viewport) -> void:
 	if is_headless() or vp == null:
 		return
 	var cfg := get_config()
-	vp.msaa_3d = int(cfg.get("msaa_3d", Viewport.MSAA_DISABLED)) as Viewport.MSAA
-	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	var aa := _resolve_aa_settings(cfg)
+	vp.msaa_3d = int(aa["msaa_3d"]) as Viewport.MSAA
+	vp.use_taa = bool(aa["use_taa"])
+	vp.screen_space_aa = int(aa["screen_space_aa"]) as Viewport.ScreenSpaceAA
+	vp.scaling_3d_mode = int(cfg.get("scaling_3d_mode", Viewport.SCALING_3D_MODE_BILINEAR)) as Viewport.Scaling3DMode
 	vp.scaling_3d_scale = float(cfg.get("scaling_3d_scale", 1.0))
-	vp.use_taa = false
 
 static func _detect_default_preset() -> QualityPreset:
 	var method := str(ProjectSettings.get_setting("rendering/renderer/rendering_method", "forward_plus")).to_lower()
