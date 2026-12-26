@@ -57,6 +57,10 @@ func set_quality_level(lvl: int) -> void:
 		mat.set_shader_parameter("quality_level", quality_level)
 	_sync_visibility()
 
+func set_ca_strength(val: float) -> void:
+	if mat:
+		mat.set_shader_parameter("ca_strength", clampf(val, 0.0, 0.0018))
+
 func set_classic_2d(p_is_2d: bool) -> void:
 	is_classic_2d = p_is_2d
 	_sync_visibility()

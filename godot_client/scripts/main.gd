@@ -7,6 +7,7 @@ const MatchHUDScript = preload("res://scripts/match_hud.gd")
 const CamRigScript = preload("res://scripts/camera_rig_3d.gd")
 const ReplayDirectorScript = preload("res://scripts/replay_director_3d.gd")
 const BroadcastLensScript = preload("res://scripts/broadcast_lens_fx_3d.gd")
+const GraphicsMenuScript = preload("res://scripts/graphics_menu_3d.gd")
 
 @onready var playback: PlaybackScript = $MatchPlaybackController
 @onready var replay_director: ReplayDirectorScript = $ReplayDirector3D
@@ -55,6 +56,7 @@ const BroadcastLensScript = preload("res://scripts/broadcast_lens_fx_3d.gd")
 @onready var labels_btn: Button = $UI/TopBar/ViewButtons/LabelsBtn
 @onready var lighting_btn: Button = $UI/TopBar/ViewButtons/LightingBtn
 @onready var quality_option: OptionButton = $UI/TopBar/ViewButtons/QualityOption
+@onready var gfx_btn: Button = $UI/TopBar/ViewButtons/GfxBtn
 @onready var replay_btn: Button = $UI/TopBar/ViewButtons/ReplayBtn
 @onready var cinema_btn: Button = $UI/TopBar/ViewButtons/CinemaBtn
 @onready var intro_btn: Button = $UI/TopBar/ViewButtons/IntroBtn
@@ -74,6 +76,7 @@ const BroadcastLensScript = preload("res://scripts/broadcast_lens_fx_3d.gd")
 @onready var status_label: Label = $UI/TopBar/StatusLabel
 
 var view_buttons: Array[Button] = []
+var graphics_menu: GraphicsMenuScript = null
 var cinema_mode_active: bool = false
 var saved_labels_before_cinema: bool = true
 
@@ -157,10 +160,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_weather_cycled(-1 if event.shift_pressed else 1)
 			KEY_G:
 				_on_replay_toggled()
+			KEY_F10:
+				toggle_graphics_menu()
 			KEY_H:
 				toggle_cinema_mode()
 			KEY_ESCAPE:
-				if cinema_mode_active:
+				if graphics_menu and graphics_menu.visible:
+					set_graphics_menu_visible(false)
+				elif cinema_mode_active:
 					set_cinema_mode(false)
 				elif replay_director and replay_director.is_active():
 					replay_director.abort_replay(true)
@@ -275,6 +282,7 @@ func set_cinema_mode(active: bool) -> void:
 		return
 	cinema_mode_active = active
 	if active:
+		set_graphics_menu_visible(false)
 		saved_labels_before_cinema = playback.get_3d_labels_visible()
 		playback.set_3d_labels_visible(false)
 	else:
@@ -335,6 +343,8 @@ func _on_labels_toggled() -> void:
 		saved_labels_before_cinema = visible_now
 	if labels_btn:
 		labels_btn.set_pressed_no_signal(visible_now)
+	if graphics_menu and graphics_menu.visible:
+		graphics_menu.refresh_from_state()
 
 func _on_lighting_toggled() -> void:
 	_on_weather_cycled(1)
@@ -344,6 +354,35 @@ func _on_weather_cycled(step: int) -> void:
 	if lighting_btn:
 		lighting_btn.text = playback.get_weather_short_label()
 
+func toggle_graphics_menu() -> bool:
+	if not graphics_menu:
+		return false
+	var next := not graphics_menu.visible
+	set_graphics_menu_visible(next)
+	return next
+
+func set_graphics_menu_visible(show_it: bool) -> void:
+	if not graphics_menu:
+		return
+	graphics_menu.set_menu_visible(show_it)
+	if gfx_btn:
+		gfx_btn.set_pressed_no_signal(show_it)
+	# Also ensure TopBar labels/intro toggles stay synced when closing menu
+	if not show_it:
+		if labels_btn and playback:
+			labels_btn.set_pressed_no_signal(playback.get_3d_labels_visible())
+		if intro_btn and playback:
+			intro_btn.set_pressed_no_signal(playback.is_intro_flyover_enabled())
+
+func _sync_quality_option_ui() -> void:
+	if not quality_option:
+		return
+	var is_cust := (pitch_3d != null and pitch_3d.has_method("is_graphics_custom") and pitch_3d.is_graphics_custom())
+	if is_cust:
+		quality_option.selected = 4
+	else:
+		quality_option.selected = clampi(playback.get_quality_preset(), 0, 3)
+
 func _setup_graphics_controls() -> void:
 	if quality_option:
 		quality_option.clear()
@@ -351,25 +390,51 @@ func _setup_graphics_controls() -> void:
 		quality_option.add_item("High", 1)
 		quality_option.add_item("Ultra", 2)
 		quality_option.add_item("Max", 3)
-		quality_option.selected = clampi(playback.get_quality_preset(), 0, 3)
-		quality_option.item_selected.connect(func(idx: int): playback.set_quality_preset(idx, true))
+		quality_option.add_item("Custom", 4)
+		quality_option.set_item_disabled(4, true)
+		_sync_quality_option_ui()
+		quality_option.item_selected.connect(func(idx: int):
+			if idx >= 0 and idx <= 3:
+				playback.set_quality_preset(idx, true)
+		)
+	if gfx_btn:
+		gfx_btn.pressed.connect(toggle_graphics_menu)
 	if pitch_3d and pitch_3d.has_signal("quality_preset_changed") and not pitch_3d.quality_preset_changed.is_connected(_on_quality_preset_changed):
 		pitch_3d.quality_preset_changed.connect(_on_quality_preset_changed)
+	if pitch_3d and pitch_3d.has_signal("graphics_settings_changed") and not pitch_3d.graphics_settings_changed.is_connected(_on_graphics_settings_changed):
+		pitch_3d.graphics_settings_changed.connect(_on_graphics_settings_changed)
 	if pitch_3d and pitch_3d.weather_controller and not pitch_3d.weather_controller.weather_changed.is_connected(_on_weather_state_changed):
 		pitch_3d.weather_controller.weather_changed.connect(_on_weather_state_changed)
 	if lighting_btn:
 		lighting_btn.text = playback.get_weather_short_label()
 	if intro_btn:
 		intro_btn.set_pressed_no_signal(playback.is_intro_flyover_enabled())
+	var ui_layer := get_node_or_null("UI")
+	if ui_layer and not graphics_menu:
+		graphics_menu = GraphicsMenuScript.new()
+		ui_layer.add_child(graphics_menu)
+		graphics_menu.menu_closed.connect(func():
+			if gfx_btn:
+				gfx_btn.set_pressed_no_signal(false)
+			if labels_btn and playback:
+				labels_btn.set_pressed_no_signal(playback.get_3d_labels_visible())
+			if intro_btn and playback:
+				intro_btn.set_pressed_no_signal(playback.is_intro_flyover_enabled())
+		)
+		graphics_menu.setup(pitch_3d, playback)
 
 func _on_intro_flyover_toggled() -> void:
 	var on := playback.toggle_intro_flyover()
 	if intro_btn:
 		intro_btn.set_pressed_no_signal(on)
+	if graphics_menu and graphics_menu.visible:
+		graphics_menu.refresh_from_state()
 
-func _on_quality_preset_changed(preset: int) -> void:
-	if quality_option:
-		quality_option.selected = clampi(preset, 0, 3)
+func _on_quality_preset_changed(_preset: int) -> void:
+	_sync_quality_option_ui()
+
+func _on_graphics_settings_changed() -> void:
+	_sync_quality_option_ui()
 
 func _on_weather_state_changed(_preset: int, _preset_name: String, _wetness: float) -> void:
 	if lighting_btn:

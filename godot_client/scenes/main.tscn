@@ -190,11 +190,19 @@ theme_override_font_sizes/font_size = 12
 text = "N Day"
 
 [node name="QualityOption" type="OptionButton" parent="UI/TopBar/ViewButtons"]
-custom_minimum_size = Vector2(64, 0)
+custom_minimum_size = Vector2(68, 0)
 layout_mode = 2
 focus_mode = 0
 tooltip_text = "Graphics Quality Preset (saved automatically)"
 theme_override_font_sizes/font_size = 12
+
+[node name="GfxBtn" type="Button" parent="UI/TopBar/ViewButtons"]
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Open Graphics Settings Menu (F10)"
+theme_override_font_sizes/font_size = 12
+toggle_mode = true
+text = "Gfx"
 
 [node name="ReplayBtn" type="Button" parent="UI/TopBar/ViewButtons"]
 layout_mode = 2

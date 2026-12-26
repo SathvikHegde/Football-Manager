@@ -3,6 +3,7 @@ class_name PitchRenderer3D
 
 signal goal_replay_requested(goal_frame: int, scorer_slot: int, is_away_goal: bool, home_scored: bool, is_own_goal: bool)
 signal quality_preset_changed(preset: int)
+signal graphics_settings_changed()
 
 const PLAYER_SCENE: PackedScene = preload("res://scenes/player_3d.tscn")
 const PlayerVisScript = preload("res://scripts/player_visual_3d.gd")
@@ -133,8 +134,10 @@ func set_broadcast_lens(lens: BroadcastLensScript) -> void:
 func _sync_lens_state() -> void:
 	if not broadcast_lens:
 		return
-	var cfg := graphics_settings.get_config() if graphics_settings else {"lens_fx_level": 2}
+	var cfg := graphics_settings.get_config() if graphics_settings else {"lens_fx_level": 2, "ca_strength": 0.00045}
 	broadcast_lens.set_quality_level(int(cfg.get("lens_fx_level", 2)))
+	if broadcast_lens.has_method("set_ca_strength"):
+		broadcast_lens.set_ca_strength(float(cfg.get("ca_strength", 0.00045)))
 	if weather_controller:
 		broadcast_lens.set_weather_state(
 			weather_controller.get_night_factor(),
@@ -294,7 +297,32 @@ func set_quality_preset(preset: int, persist: bool = true) -> int:
 	var applied := int(graphics_settings.set_preset(preset, persist))
 	_apply_quality_to_subsystems()
 	emit_signal("quality_preset_changed", applied)
+	emit_signal("graphics_settings_changed")
 	return applied
+
+func set_graphics_setting(key: String, value: Variant, persist: bool = true) -> void:
+	if not graphics_settings:
+		return
+	graphics_settings.set_setting(key, value, persist)
+	_apply_quality_to_subsystems()
+	emit_signal("graphics_settings_changed")
+
+func reset_graphics_to_preset(persist: bool = true) -> void:
+	if not graphics_settings:
+		return
+	graphics_settings.reset_to_preset(persist)
+	_apply_quality_to_subsystems()
+	emit_signal("quality_preset_changed", int(graphics_settings.get_preset()))
+	emit_signal("graphics_settings_changed")
+
+func get_effective_graphics_config() -> Dictionary:
+	return graphics_settings.get_config() if graphics_settings else {}
+
+func is_graphics_custom() -> bool:
+	return graphics_settings.is_custom_active() if graphics_settings else false
+
+func get_graphics_load_info() -> Dictionary:
+	return graphics_settings.get_estimated_gpu_load() if graphics_settings else {"percent": 50, "label": "Balanced"}
 
 func get_quality_preset() -> int:
 	return int(graphics_settings.get_preset()) if graphics_settings else GraphicsSettingsScript.QualityPreset.ULTRA

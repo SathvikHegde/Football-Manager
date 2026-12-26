@@ -275,11 +275,12 @@ func set_wide_shadow_mode(wide: bool) -> void:
 func _sync_shadow_distance_from_camera() -> void:
 	if not camera_rig or not is_instance_valid(camera_rig):
 		return
+	var expand_allowed := bool(current_quality_cfg.get("shadow_expand_wide", true))
 	var replay_on := bool(camera_rig.get("replay_cam_active"))
 	var flyover_on := bool(camera_rig.get("flyover_override_active"))
 	var cam_mode := int(camera_rig.get("current_mode"))
 	# Expand shadow frustum only for wide angles (Tactical 3D=1, Free Orbit=3, IntroFlyover)
-	var want_wide := (not replay_on) and (flyover_on or cam_mode == 1 or cam_mode == 3)
+	var want_wide := expand_allowed and (not replay_on) and (flyover_on or cam_mode == 1 or cam_mode == 3)
 	if want_wide != wide_shadow_mode:
 		wide_shadow_mode = want_wide
 		_apply_shadow_distance()
