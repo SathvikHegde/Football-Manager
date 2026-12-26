@@ -19,6 +19,9 @@ const BroadcastLensScript = preload("res://scripts/broadcast_lens_fx_3d.gd")
 const OfficialsScript = preload("res://scripts/officials_3d.gd")
 const IntroFlyoverScript = preload("res://scripts/intro_flyover_3d.gd")
 const BALL_RADIUS: float = 0.11
+const PLAY_STATE_OPEN_PLAY: int = 1
+const DRIBBLE_MAX_OFFSET_M: float = 0.35
+const DRIBBLE_RELEASE_FADE_SEC: float = 0.10 # 2 simulation ticks at 20 Hz
 
 @onready var world_env: WorldEnvironment = $WorldEnvironment
 @onready var sun_light: DirectionalLight3D = $DirectionalLight3D
@@ -49,6 +52,11 @@ var player_nodes: Array[PlayerVisScript] = []
 var ball_shadow_mat: ShaderMaterial = null
 var prev_ball_xz: Vector3 = Vector3.ZERO
 var has_prev_ball: bool = false
+var visual_dribble_rel: Vector3 = Vector3.ZERO
+var visual_dribble_active: bool = false
+var dribble_owner_slot: int = -1
+var dribble_release_fade: float = 0.0
+var last_dribble_offset: Vector3 = Vector3.ZERO
 var labels_visible: bool = true
 var is_evening_mode: bool = false
 var last_ball_owner: int = -2
@@ -390,6 +398,11 @@ func refresh_events(bridge: Node) -> void:
 
 func reset_motion_state(target_tick: int = 0) -> void:
 	has_prev_ball = false
+	visual_dribble_rel = Vector3.ZERO
+	visual_dribble_active = false
+	dribble_owner_slot = -1
+	dribble_release_fade = 0.0
+	last_dribble_offset = Vector3.ZERO
 	last_ball_owner = -2
 	if ball_mesh:
 		ball_mesh.basis = Basis.IDENTITY
@@ -435,37 +448,9 @@ func update_frame_data(
 	last_is_replay_pass = p_is_replay_pass
 	var dt: float = clampf(get_process_delta_time(), 0.001, 0.1)
 	var ball_3d := Vector3(p_ball_pos.x, maxf(0.0, p_ball_pos.z) + BALL_RADIUS, -p_ball_pos.y)
-	var ball_xz := Vector3(p_ball_pos.x, 0.0, -p_ball_pos.y)
+	var raw_ball_xz := Vector3(p_ball_pos.x, 0.0, -p_ball_pos.y)
 
-	if ball_root:
-		ball_root.position = ball_xz
-	if ball_mesh:
-		ball_mesh.position = Vector3(0.0, maxf(0.0, p_ball_pos.z) + BALL_RADIUS, 0.0)
-		if has_prev_ball and not p_discontinuous and not p_ball_teleported:
-			var delta_p := ball_xz - prev_ball_xz
-			delta_p.y = 0.0
-			var dist := delta_p.length()
-			if dist > 0.0005 and dist <= 6.0:
-				var roll_axis := Vector3.UP.cross(delta_p / dist)
-				if roll_axis.length_squared() > 0.0001:
-					var roll_factor := 1.0
-					if p_ball_pos.z > 0.25:
-						roll_factor = lerpf(1.0, 0.30, clampf((p_ball_pos.z - 0.25) / 0.75, 0.0, 1.0))
-					var roll_angle := (dist / BALL_RADIUS) * roll_factor
-					ball_mesh.basis = (Basis(roll_axis.normalized(), roll_angle) * ball_mesh.basis).orthonormalized()
-
-	prev_ball_xz = ball_xz
-	has_prev_ball = true
-
-	if ball_shadow:
-		ball_shadow.position = Vector3(0.0, 0.015, 0.0)
-		var h_norm := clampf(maxf(0.0, p_ball_pos.z) / 12.0, 0.0, 1.0)
-		var shadow_scale := lerpf(0.38, 1.10, h_norm)
-		var shadow_alpha := lerpf(0.65, 0.14, h_norm)
-		ball_shadow.scale = Vector3(shadow_scale, 1.0, shadow_scale)
-		if ball_shadow_mat:
-			ball_shadow_mat.set_shader_parameter("shadow_alpha", shadow_alpha)
-
+	# Update players first so carrier visual_yaw, smoothed_speed, and stride_phase are current for dribble feel
 	var centroid := Vector3.ZERO
 	var outfield_count: int = 0
 	var has_speeds := (p_speeds.size() >= 22)
@@ -499,6 +484,107 @@ func update_frame_data(
 
 	if outfield_count > 0:
 		centroid /= float(outfield_count)
+
+	# Stride-synced visual dribble lag/lead offset strictly during OpenPlay ground possession
+	var render_ball_xz := raw_ball_xz
+	var open_ground_dribble := (
+		not p_discontinuous
+		and not p_ball_teleported
+		and p_play_state == PLAY_STATE_OPEN_PLAY
+		and p_ball_owner >= 0
+		and p_ball_owner < player_nodes.size()
+		and p_ball_pos.z <= 0.20
+		and p_playback_speed <= 4.0
+		and player_nodes[p_ball_owner] != null
+		and player_nodes[p_ball_owner].visible
+	)
+	if p_discontinuous or p_ball_teleported or p_play_state != PLAY_STATE_OPEN_PLAY or p_playback_speed > 4.0:
+		visual_dribble_rel = Vector3.ZERO
+		visual_dribble_active = false
+		dribble_owner_slot = -1
+		dribble_release_fade = 0.0
+		last_dribble_offset = Vector3.ZERO
+	elif open_ground_dribble:
+		var carrier := player_nodes[p_ball_owner]
+		var carrier_xz := pos_3d_list[p_ball_owner]
+		var rel_from_carrier := raw_ball_xz - carrier_xz
+		rel_from_carrier.y = 0.0
+
+		var carrier_vel := Vector3.ZERO
+		if has_vels and p_velocities[p_ball_owner].is_finite():
+			carrier_vel = Vector3(p_velocities[p_ball_owner].x, 0.0, p_velocities[p_ball_owner].z)
+		else:
+			carrier_vel = -carrier.basis.z * carrier.smoothed_speed
+		var speed_c := carrier_vel.length()
+		var tap_offset := Vector3.ZERO
+		if speed_c > 2.0:
+			var dir_c := carrier_vel / speed_c
+			var speed_t := clampf((speed_c - 2.0) / 5.0, 0.0, 1.0)
+			var tap_amp := lerpf(0.08, 0.18, speed_t)
+			var tap_wave := sin(carrier.get_stride_phase()) * 0.5 + 0.5
+			tap_offset = dir_c * (tap_wave * tap_amp)
+
+		# Smooth carrier-relative ball offset so straight sprints have zero lag while sharp pivots ease naturally
+		var desired_rel := rel_from_carrier + tap_offset
+		if not visual_dribble_active or dribble_owner_slot != p_ball_owner:
+			visual_dribble_rel = rel_from_carrier
+			visual_dribble_active = true
+			dribble_owner_slot = p_ball_owner
+		dribble_release_fade = 1.0
+		if p_is_playing:
+			var d_alpha := 1.0 - exp(-12.0 * dt)
+			visual_dribble_rel = visual_dribble_rel.lerp(desired_rel, d_alpha)
+		var raw_off := visual_dribble_rel - rel_from_carrier
+		raw_off.y = 0.0
+		if raw_off.length() > DRIBBLE_MAX_OFFSET_M:
+			raw_off = raw_off.normalized() * DRIBBLE_MAX_OFFSET_M
+			visual_dribble_rel = rel_from_carrier + raw_off
+		last_dribble_offset = raw_off
+		render_ball_xz = raw_ball_xz + last_dribble_offset
+	else:
+		# Strictly fade offset back to zero within 2 simulation ticks of release/pass/shot
+		if dribble_release_fade > 0.0:
+			if p_is_playing:
+				var sim_dt := dt * maxf(p_playback_speed, 0.25)
+				dribble_release_fade = maxf(0.0, dribble_release_fade - sim_dt / DRIBBLE_RELEASE_FADE_SEC)
+			render_ball_xz = raw_ball_xz + last_dribble_offset * dribble_release_fade
+			if dribble_release_fade <= 0.001:
+				dribble_release_fade = 0.0
+				last_dribble_offset = Vector3.ZERO
+				visual_dribble_active = false
+				dribble_owner_slot = -1
+		else:
+			visual_dribble_active = false
+			dribble_owner_slot = -1
+
+	if ball_root:
+		ball_root.position = render_ball_xz
+	if ball_mesh:
+		ball_mesh.position = Vector3(0.0, maxf(0.0, p_ball_pos.z) + BALL_RADIUS, 0.0)
+		if has_prev_ball and not p_discontinuous and not p_ball_teleported:
+			var delta_p := render_ball_xz - prev_ball_xz
+			delta_p.y = 0.0
+			var dist := delta_p.length()
+			if dist > 0.0005 and dist <= 6.0:
+				var roll_axis := Vector3.UP.cross(delta_p / dist)
+				if roll_axis.length_squared() > 0.0001:
+					var roll_factor := 1.0
+					if p_ball_pos.z > 0.25:
+						roll_factor = lerpf(1.0, 0.30, clampf((p_ball_pos.z - 0.25) / 0.75, 0.0, 1.0))
+					var roll_angle := (dist / BALL_RADIUS) * roll_factor
+					ball_mesh.basis = (Basis(roll_axis.normalized(), roll_angle) * ball_mesh.basis).orthonormalized()
+
+	prev_ball_xz = render_ball_xz
+	has_prev_ball = true
+
+	if ball_shadow:
+		ball_shadow.position = Vector3(0.0, 0.015, 0.0)
+		var h_norm := clampf(maxf(0.0, p_ball_pos.z) / 12.0, 0.0, 1.0)
+		var shadow_scale := lerpf(0.38, 1.10, h_norm)
+		var shadow_alpha := lerpf(0.65, 0.14, h_norm)
+		ball_shadow.scale = Vector3(shadow_scale, 1.0, shadow_scale)
+		if ball_shadow_mat:
+			ball_shadow_mat.set_shader_parameter("shadow_alpha", shadow_alpha)
 
 	if ball_carrier_ring:
 		if p_ball_owner >= 0 and p_ball_owner < 22:
@@ -540,7 +626,7 @@ func update_frame_data(
 
 	var active_cam := camera_rig.camera if camera_rig else null
 	if grass_shells:
-		grass_shells.update_entities(ball_xz, maxf(0.0, p_ball_pos.z), player_nodes, active_cam)
+		grass_shells.update_entities(render_ball_xz, maxf(0.0, p_ball_pos.z), player_nodes, active_cam)
 	if broadcast_lens and camera_rig:
 		broadcast_lens.set_camera_context(
 			int(camera_rig.current_mode),

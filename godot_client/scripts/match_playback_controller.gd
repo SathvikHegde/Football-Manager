@@ -15,6 +15,10 @@ const ReplayDirectorScript = preload("res://scripts/replay_director_3d.gd")
 const IntroFlyoverScript = preload("res://scripts/intro_flyover_3d.gd")
 
 const SPEED_MULTIPLIERS: Array[float] = [1.0, 2.0, 4.0, 8.0, 16.0]
+const TICK_DT: float = 0.05
+const TELEPORT_GUARD_M: float = 6.0
+const SPLINE_MAX_SPEED: float = 4.0
+const BOUNCE_Z_THRESH_M: float = 0.08
 
 var bridge: Node = null
 var view_container_2d: Node2D = null
@@ -35,6 +39,7 @@ var playback_speed: float = 1.0
 var is_scrubbing: bool = false
 var current_view_mode: int = CamRigScript.CameraMode.BROADCAST
 var last_dispatched_tick: int = -1
+var _current_process_delta: float = 0.016
 
 var pos_arr: Array[Vector2] = []
 var facing_arr: Array[float] = []
@@ -73,6 +78,8 @@ func setup(
 	match_hud = p_hud
 	if pitch_3d:
 		camera_rig_3d = pitch_3d.get_node_or_null("CameraRig3D") as CamRigScript
+		if camera_rig_3d and camera_rig_3d.has_method("set_externally_driven"):
+			camera_rig_3d.set_externally_driven(true)
 		intro_flyover = pitch_3d.get_node_or_null("IntroFlyover3D") as IntroFlyoverScript
 		if not pitch_3d.goal_replay_requested.is_connected(_on_goal_replay_requested):
 			pitch_3d.goal_replay_requested.connect(_on_goal_replay_requested)
@@ -126,7 +133,7 @@ func _on_goal_replay_requested(goal_frame: int, scorer_slot: int, is_away_goal: 
 	)
 
 func _on_replay_frame_requested(frame_float: float, discontinuous: bool, r_speed: float) -> void:
-	_update_views_for_frame(frame_float, discontinuous, r_speed, true)
+	_update_views_for_frame(frame_float, discontinuous, r_speed, true, _current_process_delta)
 
 func _on_replay_finished(return_tick: int, saved_mode: int, saved_speed: float, saved_playing: bool) -> void:
 	current_view_mode = saved_mode
@@ -163,16 +170,19 @@ func initialize_engine(initial_seed: int = 12345) -> bool:
 	return false
 
 func _process(delta: float) -> void:
+	_current_process_delta = delta
 	if intro_flyover and intro_flyover.is_active():
 		intro_flyover.step(delta)
 		return
 	if replay_director and replay_director.is_active():
 		replay_director.step(delta)
+		_step_camera_if_idle(delta)
 		return
 	if replay_director and replay_director.get_state() == ReplayDirectorScript.ReplayState.WAIT_CELEBRATION:
 		if is_playing and not is_scrubbing:
 			replay_director.step(delta)
 			if replay_director.is_active():
+				_step_camera_if_idle(delta)
 				return
 	if replay_director and replay_director.is_lower_third_visible():
 		replay_director.step(delta)
@@ -182,7 +192,12 @@ func _process(delta: float) -> void:
 			current_frame_float = float(total_frames - 1)
 			is_playing = false
 			emit_signal("playback_state_changed", is_playing, playback_speed)
-		_update_views_for_frame(current_frame_float, false)
+		_update_views_for_frame(current_frame_float, false, -1.0, false, delta)
+	_step_camera_if_idle(delta)
+
+func _step_camera_if_idle(delta: float) -> void:
+	if camera_rig_3d and camera_rig_3d.is_externally_driven() and not camera_rig_3d.was_stepped_this_frame():
+		camera_rig_3d.step_camera(delta)
 
 func run_new_match(seed: int) -> void:
 	if not bridge:
@@ -419,7 +434,67 @@ func _refresh_red_card_events() -> void:
 			if slot >= 0 and slot < 22:
 				red_card_events.append(Vector2i(etick, slot))
 
-func _update_views_for_frame(frame_val: float, force_discontinuous: bool, speed_override: float = -1.0, is_replay_pass: bool = false) -> void:
+static func catmull_rom_float(p0: float, p1: float, p2: float, p3: float, u: float) -> float:
+	var u2 := u * u
+	var u3 := u2 * u
+	return 0.5 * (
+		(2.0 * p1)
+		+ (-p0 + p2) * u
+		+ (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2
+		+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3
+	)
+
+static func catmull_rom_deriv_float(p0: float, p1: float, p2: float, p3: float, u: float) -> float:
+	var u2 := u * u
+	return 0.5 * (
+		(-p0 + p2)
+		+ 2.0 * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u
+		+ 3.0 * (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u2
+	)
+
+static func catmull_rom_vec2(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, u: float) -> Vector2:
+	var u2 := u * u
+	var u3 := u2 * u
+	return 0.5 * (
+		(2.0 * p1)
+		+ (-p0 + p2) * u
+		+ (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2
+		+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3
+	)
+
+static func catmull_rom_deriv_vec2(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, u: float) -> Vector2:
+	var u2 := u * u
+	return 0.5 * (
+		(-p0 + p2)
+		+ 2.0 * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u
+		+ 3.0 * (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u2
+	)
+
+static func catmull_rom_vec3(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, u: float) -> Vector3:
+	var u2 := u * u
+	var u3 := u2 * u
+	return 0.5 * (
+		(2.0 * p1)
+		+ (-p0 + p2) * u
+		+ (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2
+		+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3
+	)
+
+static func catmull_rom_deriv_vec3(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, u: float) -> Vector3:
+	var u2 := u * u
+	return 0.5 * (
+		(-p0 + p2)
+		+ 2.0 * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u
+		+ 3.0 * (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u2
+	)
+
+func _update_views_for_frame(
+	frame_val: float,
+	force_discontinuous: bool,
+	speed_override: float = -1.0,
+	is_replay_pass: bool = false,
+	step_delta: float = -1.0
+) -> void:
 	if total_frames <= 0 or not bridge:
 		return
 
@@ -440,7 +515,7 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool, speed_
 	var ball_speed := 0.0
 
 	if t_floor == t_ceil:
-		ball_result = Vector3(data_a[1], data_a[2], data_a[3])
+		ball_result = Vector3(data_a[1], data_a[2], maxf(0.0, data_a[3]))
 		for i in range(22):
 			var base := 5 + i * 4
 			pos_arr[i] = Vector2(data_a[base + 0], data_a[base + 1])
@@ -452,37 +527,143 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool, speed_
 		var data_b: PackedFloat32Array = bridge.get_frame_data(t_ceil)
 		if data_b.size() < 93:
 			return
+
+		var use_spline := (eff_speed <= SPLINE_MAX_SPEED)
+		var data_0: PackedFloat32Array = data_a
+		var data_3: PackedFloat32Array = data_b
+		if use_spline:
+			var t_prev := maxi(0, t_floor - 1)
+			var t_next2 := mini(total_frames - 1, t_ceil + 1)
+			if t_prev != t_floor:
+				var fetched_0: PackedFloat32Array = bridge.get_frame_data(t_prev)
+				if fetched_0.size() >= 93:
+					data_0 = fetched_0
+			if t_next2 != t_ceil:
+				var fetched_3: PackedFloat32Array = bridge.get_frame_data(t_next2)
+				if fetched_3.size() >= 93:
+					data_3 = fetched_3
+
 		var ball_a := Vector3(data_a[1], data_a[2], data_a[3])
 		var ball_b := Vector3(data_b[1], data_b[2], data_b[3])
 		var ball_disp := ball_a.distance_to(ball_b)
 
 		# Teleport Guard: snap ball to frame_b if displacement > 6.0m in a single tick
-		if ball_disp > 6.0:
-			ball_result = ball_b
+		if ball_disp > TELEPORT_GUARD_M:
+			ball_result = Vector3(ball_b.x, ball_b.y, maxf(0.0, ball_b.z))
 			ball_owner = int(data_b[4])
 			ball_teleported = true
 			ball_speed = 0.0
+		elif use_spline:
+			var ball_0 := Vector3(data_0[1], data_0[2], data_0[3])
+			var ball_3 := Vector3(data_3[1], data_3[2], data_3[3])
+			if ball_0.distance_to(ball_a) > TELEPORT_GUARD_M:
+				ball_0 = ball_a
+			if ball_b.distance_to(ball_3) > TELEPORT_GUARD_M:
+				ball_3 = ball_b
+
+			# Guard sharp XY kicks/reversals/stationary launches from spline pull-back overshoot
+			var xy_01 := Vector2(ball_a.x - ball_0.x, ball_a.y - ball_0.y)
+			var xy_12 := Vector2(ball_b.x - ball_a.x, ball_b.y - ball_a.y)
+			var xy_23 := Vector2(ball_3.x - ball_b.x, ball_3.y - ball_b.y)
+			var len_01 := xy_01.length()
+			var len_12 := xy_12.length()
+			var len_23 := xy_23.length()
+			var xy_sharp := (
+				len_12 < 0.005
+				or (len_01 > 0.05 and len_12 > 0.05 and xy_01.dot(xy_12) < 0.0)
+				or (len_12 > 0.05 and len_23 > 0.05 and xy_12.dot(xy_23) < 0.0)
+				or (len_01 < 0.01 and len_12 > 0.20)
+				or (len_23 < 0.01 and len_12 > 0.20)
+			)
+
+			# Guard ground bounces & turf rolling on Z to prevent underground dips or floating overshoots
+			var dz_01 := ball_a.z - ball_0.z
+			var dz_12 := ball_b.z - ball_a.z
+			var dz_23 := ball_3.z - ball_b.z
+			var z_linear_guard := (
+				(ball_a.z <= 0.02 and ball_b.z <= 0.02)
+				or (ball_a.z <= BOUNCE_Z_THRESH_M and ((dz_01 < -0.001 and dz_12 > 0.001) or (ball_b.z <= BOUNCE_Z_THRESH_M and dz_23 > 0.02)))
+				or (ball_b.z <= BOUNCE_Z_THRESH_M and dz_12 < -0.001 and dz_23 > 0.001)
+			)
+
+			var b_vel := Vector3.ZERO
+			if xy_sharp:
+				ball_result.x = lerpf(ball_a.x, ball_b.x, frac)
+				ball_result.y = lerpf(ball_a.y, ball_b.y, frac)
+				b_vel.x = (ball_b.x - ball_a.x) / TICK_DT
+				b_vel.y = (ball_b.y - ball_a.y) / TICK_DT
+			else:
+				var sp_xy := catmull_rom_vec2(
+					Vector2(ball_0.x, ball_0.y),
+					Vector2(ball_a.x, ball_a.y),
+					Vector2(ball_b.x, ball_b.y),
+					Vector2(ball_3.x, ball_3.y),
+					frac
+				)
+				var dv_xy := catmull_rom_deriv_vec2(
+					Vector2(ball_0.x, ball_0.y),
+					Vector2(ball_a.x, ball_a.y),
+					Vector2(ball_b.x, ball_b.y),
+					Vector2(ball_3.x, ball_3.y),
+					frac
+				) / TICK_DT
+				ball_result.x = sp_xy.x
+				ball_result.y = sp_xy.y
+				b_vel.x = dv_xy.x
+				b_vel.y = dv_xy.y
+
+			if z_linear_guard:
+				ball_result.z = maxf(0.0, lerpf(ball_a.z, ball_b.z, frac))
+				b_vel.z = (ball_b.z - ball_a.z) / TICK_DT
+			else:
+				var sp_z := catmull_rom_float(ball_0.z, ball_a.z, ball_b.z, ball_3.z, frac)
+				ball_result.z = maxf(0.0, sp_z)
+				b_vel.z = catmull_rom_deriv_float(ball_0.z, ball_a.z, ball_b.z, ball_3.z, frac) / TICK_DT
+			ball_speed = b_vel.length()
 		else:
 			ball_result = ball_a.lerp(ball_b, frac)
-			ball_speed = ball_disp / 0.05
+			ball_result.z = maxf(0.0, ball_result.z)
+			ball_speed = ball_disp / TICK_DT
 
 		for i in range(22):
 			var base := 5 + i * 4
 			var p_a := Vector2(data_a[base + 0], data_a[base + 1])
 			var p_b := Vector2(data_b[base + 0], data_b[base + 1])
 			var disp := p_a.distance_to(p_b)
-			if disp > 6.0:
+			if disp > TELEPORT_GUARD_M:
 				pos_arr[i] = p_b
 				facing_arr[i] = data_b[base + 2]
 				stamina_arr[i] = data_b[base + 3]
 				speed_arr[i] = 0.0
 				vel_arr[i] = Vector3.ZERO
+			elif use_spline:
+				var p_0 := Vector2(data_0[base + 0], data_0[base + 1])
+				var p_3 := Vector2(data_3[base + 0], data_3[base + 1])
+				var th_1 := data_a[base + 2]
+				var th_2 := th_1 + wrapf(data_b[base + 2] - th_1, -PI, PI)
+				var th_0 := th_1
+				var th_3 := th_2
+				if p_0.distance_to(p_a) > TELEPORT_GUARD_M:
+					p_0 = p_a
+				else:
+					th_0 = th_1 + wrapf(data_0[base + 2] - th_1, -PI, PI)
+				if p_b.distance_to(p_3) > TELEPORT_GUARD_M:
+					p_3 = p_b
+				else:
+					th_3 = th_2 + wrapf(data_3[base + 2] - th_2, -PI, PI)
+
+				pos_arr[i] = catmull_rom_vec2(p_0, p_a, p_b, p_3, frac)
+				var v_sim := catmull_rom_deriv_vec2(p_0, p_a, p_b, p_3, frac) / TICK_DT
+				vel_arr[i] = Vector3(v_sim.x, 0.0, -v_sim.y)
+				speed_arr[i] = v_sim.length()
+				facing_arr[i] = wrapf(catmull_rom_float(th_0, th_1, th_2, th_3, frac), -PI, PI)
+				stamina_arr[i] = lerpf(data_a[base + 3], data_b[base + 3], frac)
 			else:
 				pos_arr[i] = p_a.lerp(p_b, frac)
 				facing_arr[i] = lerp_angle(data_a[base + 2], data_b[base + 2], frac)
 				stamina_arr[i] = lerpf(data_a[base + 3], data_b[base + 3], frac)
-				speed_arr[i] = disp / 0.05
-				vel_arr[i] = Vector3((p_b.x - p_a.x) / 0.05, 0.0, -(p_b.y - p_a.y) / 0.05)
+				speed_arr[i] = disp / TICK_DT
+				vel_arr[i] = Vector3((p_b.x - p_a.x) / TICK_DT, 0.0, -(p_b.y - p_a.y) / TICK_DT)
 
 	var is_discontinuous := force_discontinuous or (last_dispatched_tick >= 0 and t_floor < last_dispatched_tick)
 	last_dispatched_tick = t_floor
@@ -528,6 +709,11 @@ func _update_views_for_frame(frame_val: float, force_discontinuous: bool, speed_
 				play_state_id,
 				str(hud_state.get("clock_text", ""))
 			)
+
+	# Lockstep camera update immediately after frame data update (discontinuous frames snap inside pitch_3d)
+	if camera_rig_3d and not is_discontinuous:
+		var cam_dt := clampf(step_delta if step_delta >= 0.0 else get_process_delta_time(), 0.001, 0.1)
+		camera_rig_3d.step_camera(cam_dt)
 
 	if match_hud and not is_replay_pass:
 		match_hud.update_hud(t_floor, hud_state)

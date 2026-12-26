@@ -1,6 +1,6 @@
 # Football Manager - Build & Stage Progress
 
-- **Current Status:** Stage 5E COMPLETE — **`fm_core` `0.6.0` RELEASE LOCK** (Bit-Identical Hot-Loop Optimizations, `0` steady-state heap allocs in `step_tick()`, Full `0.6.0` Realism Re-Calibration passing `16/16` Primary Headline Bands across Equal/Lead/Mixed + `17/18` Secondary Real-Football Bands, `1,000`-Match Symmetry Audit `377/253/370`, `65/65` `ctest` in Release & Debug, FNV-1a hash `0xc39a06ab8c98b2cbULL`). **Stage 4.8A + Graphics Settings Menu COMPLETE** (`godot_client/` only, Godot `4.8-stable` Forward+: live `F10` / `Gfx` menu with `Custom*` overrides, GPU load & VRAM bars, `Ultra` default switched to crisp `MSAA 4× + SMAA`, tight camera-aware PSSM shadows, anti-moire shaders, `player.fbx` auto-LODs disabled; `fm_core` untouched).
+- **Current Status:** Stage 5E COMPLETE — **`fm_core` `0.6.0` RELEASE LOCK** (Bit-Identical Hot-Loop Optimizations, `0` steady-state heap allocs in `step_tick()`, Full `0.6.0` Realism Re-Calibration passing `16/16` Primary Headline Bands across Equal/Lead/Mixed + `17/18` Secondary Real-Football Bands, `1,000`-Match Symmetry Audit `377/253/370`, `65/65` `ctest` in Release & Debug, FNV-1a hash `0xc39a06ab8c98b2cbULL`). **Stage 4.8B COMPLETE** (`godot_client/` only, Godot `4.8-stable` Forward+: guarded Catmull-Rom spline interpolation with bounce/kick guards & C¹ analytic velocity, lockstep `step_camera(delta)`, damped `visual_yaw` + turn/accel banking lean, carrier-relative stride-synced dribble tap & 2-tick release fade; `fm_core` untouched).
 - **Godot Setup:** Godot 4.8-stable (`C:\Programs\Godot\Godot_v4.8-stable_win64_console.exe`).
 - **godot-cpp:** `gdextension/godot-cpp` with `GODOTCPP_USE_STATIC_CPP=OFF` (`/MD`/`/MDd`).
 
@@ -23,6 +23,30 @@ cmd.exe /c "call `"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxi
 & "C:\Programs\Godot\Godot_v4.8-stable_win64_console.exe" --headless --path godot_client --quit-after 30
 & "C:\Programs\Godot\Godot_v4.8-stable_win64_console.exe" --path godot_client
 ```
+
+### Stage 4.8B Summary (Spline Interpolation, Lockstep Camera, Facing Damping & Dribble Feel — `godot_client/` only)
+- **Zero Backend Changes:** `git diff core/ gdextension/ cli_harness/ tests/` is empty (`fm_core` `0.6.0`, `65/65` `ctest`, hash `0xc39a06ab8c98b2cbULL` untouched).
+- **Guarded Catmull-Rom Spline Interpolation (`match_playback_controller.gd`):**
+  - Added reusable `catmull_rom_*` and `catmull_rom_deriv_*` helpers using `[t-1, t, t+1, t+2]` frames (reusing `data_a`/`data_b` at boundaries), guarded per span with `TELEPORT_GUARD_M = 6.0` (`p0 = p1` / `p3 = p2` clamping on adjacent teleports, hard snap on `(f1, f2)` teleports).
+  - Players evaluate Catmull-Rom positions, unwrapped facing angles (`theta2` wrapped around `theta1`, `theta3` wrapped around `theta2`), and **C¹ analytic velocity derivatives** (`dp/du / 0.05 s`) — cutting avg tick-boundary velocity jump from `0.1415 m/s` (linear) down to **`0.0015 m/s`** (`94×` smoother!).
+  - Ball applies XY deflection/stationary-launch guard + Z ground-bounce guard (`BOUNCE_Z_THRESH_M = 0.08`, turf roll `<= 0.02`) falling back to linear lerp on bounces/launches with `maxf(0.0, z)` clamp (`142` bounces checked across seed `12345`: `0` overshoots, `min_mesh_y = 0.1100 m`). Bypassed cleanly to linear lerp above `4.0×` playback speed (`8×` error `0.000000`).
+- **Lockstep Camera (`camera_rig_3d.gd`, `match_playback_controller.gd`):**
+  - Extracted `step_camera(delta)` on `CameraRig3D` with `set_externally_driven(true)` (preserving standalone `_process()` fallback when not driven by `MatchPlaybackController`) and `_last_stepped_frame` tracking (`was_stepped_this_frame()`).
+  - Invoked `camera_rig_3d.step_camera(cam_dt)` immediately after `pitch_3d.update_frame_data()` on live playback and replay frames (discontinuous frames snap inside `pitch_3d`), with idle-frame stepping in `MatchPlaybackController._process()` so paused `Free Orbit` WASD/drag and shake decay remain smooth. Verified live tracking (`t=537`: ball `5.78 m`, cam `1.630 m`, look `2.353 m`) on the exact same process frame.
+- **Visual Facing Damping & Turn/Accel Lean (`player_visual_3d.gd`):**
+  - Added damped `visual_yaw` (`1.0 - exp(-14.0 * delta)`, snapped on `p_discontinuous` / reset), projecting `world_vel` into the visual facing basis so `BlendSpace2D` strafe/forward vectors match the rendered torso.
+  - Added subtle skinned-rig banking roll & acceleration pitch on `model_pivot.rotation.z / x` (accounting for `model_yaw_offset_rad = PI` sign flip via `cos(model_pivot.rotation.y)` so left turns tilt left), suppressed cleanly during `GK_Dive_*`, `Trip`, `StandingUp`, and `Tackle` (verified `roll = -0.0207 rad` left turn, dive suppression `0.000`).
+  - Moved `stride_phase` advancement (with `fposmod(..., TAU * 100.0)`) into `update_motion()` for both skinned and fallback rigs and exposed `get_stride_phase()` / `get_visual_yaw()`.
+- **Carrier-Relative Stride-Synced Dribble Offset (`pitch_renderer_3d.gd`):**
+  - Updated players before positioning `ball_root` so carrier `visual_yaw`, `smoothed_speed`, and `stride_phase` are current.
+  - Switched from world-space lag (caught dragging `-0.42 m` backwards during straight sprints in intermediate testing) to **carrier-relative** `visual_dribble_rel` smoothing (`ease_rate = 12.0`, `DRIBBLE_MAX_OFFSET_M = 0.35 m` leash) plus a forward stride-synced tap (`0.08–0.18 m` when `speed > 2.0 m/s`) strictly during `OpenPlay` ground possession (`ball.z <= 0.20 m`, `<= 4×` speed).
+  - Verified live straight-sprint tap (`0.062 → 0.138 m` forward, zero backward ankle drag) and strict linear release fade back to `0.000 m` within `1.9` simulation ticks (`DRIBBLE_RELEASE_FADE_SEC = 0.10 s`). Ball roll, shadow, and grass-shell bending track `render_ball_xz`; camera tracks exact `raw_ball_xz`.
+- **Uncapped Forward+ Sanity Benchmarks (`1280×720`, `VSYNC_DISABLED`, Intel Arc 130V, non-persisted presets):**
+  - `Ultra Day`: **`13.47 ms` (`74.2 FPS`)** (target `≤ 18.2 ms`, vs 4.8A.1 `14.99–15.64 ms`)
+  - `Ultra Night`: **`13.32 ms` (`75.1 FPS`)**
+  - `Extreme Day`: **`18.35 ms` (`54.5 FPS`)** (target `≤ 25.0 ms`, vs 4.8A `18.66 ms`)
+- **Verification:** Headless smoke test (`--headless --path godot_client --quit-after 30`) exited `0` (`218.4 ms`, zero warnings/errors/leaked RIDs); `verify_4_8b.gd` passed (`STAGE_4_8B_VERIFY=PASS`, `vel_diff=0.000001`, `mid_deg=179.50`, `142` bounces / `0` overshoots, `tp` snap @ `487`, `8×` linear fallback `0.000000`, `0.45×` replay + `2D Classic` switch); visually verified sequential Forward+ `frame_post_draw` strips across live dribbling (`t=1387..1397`), aerial bounce with turf splash (`t=10153..10163`), `0.55×`/`0.45×` goal replay with DoF (`t=1802`), and `2D Classic` parity.
+- **Handoff Note for Stage 4.8C:** Next session enables `bs.sync = true` on `BlendSpace2D` + calibrated `CLIP_REF_SPEEDS` + off-ball `Run with ball.fbx` mitigation, replaces the single mutated `ActionOneShot` with dual alternating `OneShot` slots + S-curve eases + relaxed `ACTION_TIME_SCALES`, adds an upper-body bone-filtered `OneShot` for `FlagRaise`/jogging `Celebrate`, and replaces fixed `*_LEAD_TICKS` in `animation_director.gd` with measured `CLIP_CONTACT_TIME_SEC`.
 
 ### Stage 4.8A.1 Summary (Live Graphics Settings Menu, VRAM Meter & `Ultra` → `MSAA 4× + SMAA` — `godot_client/` only)
 - **Zero Backend Changes:** `git diff core/ gdextension/ cli_harness/ tests/` is empty.

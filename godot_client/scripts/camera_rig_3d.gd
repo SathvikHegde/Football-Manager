@@ -61,6 +61,10 @@ var shake_duration: float = 0.20
 var shake_amplitude: float = 0.0
 var shake_phase: float = 0.0
 
+# Lockstep driving state (MatchPlaybackController drives step_camera immediately after frame update)
+var externally_driven: bool = false
+var _last_stepped_frame: int = -1
+
 func _ready() -> void:
 	if camera:
 		cam_attrs = CameraAttributesPractical.new()
@@ -237,6 +241,18 @@ func set_mode(mode: CameraMode, should_snap: bool = true) -> void:
 	elif should_snap:
 		snap_to_target()
 
+func set_externally_driven(driven: bool) -> void:
+	externally_driven = driven
+
+func is_externally_driven() -> bool:
+	return externally_driven
+
+func was_stepped_this_frame() -> bool:
+	return _last_stepped_frame == Engine.get_process_frames()
+
+func get_last_stepped_frame() -> int:
+	return _last_stepped_frame
+
 func snap_to_target() -> void:
 	cancel_celebration()
 	cancel_shake()
@@ -247,32 +263,44 @@ func snap_to_target() -> void:
 	current_look_target = desired["look"]
 	current_fov = desired["fov"]
 	_apply_camera_transform()
+	_last_stepped_frame = Engine.get_process_frames()
 
 func _process(delta: float) -> void:
+	if externally_driven:
+		return
+	step_camera(delta)
+
+func step_camera(delta: float) -> void:
 	if not camera or current_mode == CameraMode.CLASSIC_2D:
 		return
 
 	if flyover_override_active:
 		return
 
+	var dt := clampf(delta, 0.0, 0.1)
+	_last_stepped_frame = Engine.get_process_frames()
+	if dt <= 0.0:
+		_apply_camera_transform()
+		return
+
 	if celebration_active:
 		if current_play_state != PLAY_STATE_GOAL_SCORED or current_playback_speed > 4.0:
 			cancel_celebration()
 		elif is_playback_playing:
-			celebration_timer = maxf(0.0, celebration_timer - delta)
+			celebration_timer = maxf(0.0, celebration_timer - dt)
 			if celebration_timer <= 0.0:
 				cancel_celebration()
 
 	if shake_timer > 0.0:
-		shake_timer = maxf(0.0, shake_timer - delta)
-		shake_phase += delta * 58.0
+		shake_timer = maxf(0.0, shake_timer - dt)
+		shake_phase += dt * 58.0
 		if shake_timer <= 0.0:
 			shake_amplitude = 0.0
 
 	if current_mode == CameraMode.FREE_ORBIT and not replay_cam_active:
-		_process_orbit_pan(delta)
+		_process_orbit_pan(dt)
 		var desired_orbit := _compute_desired_camera()
-		var orbit_alpha := 1.0 - exp(-16.0 * delta)
+		var orbit_alpha := 1.0 - exp(-16.0 * dt)
 		current_cam_pos = current_cam_pos.lerp(desired_orbit["pos"], orbit_alpha)
 		current_look_target = current_look_target.lerp(desired_orbit["look"], orbit_alpha)
 		current_fov = lerpf(current_fov, desired_orbit["fov"], orbit_alpha)
@@ -280,9 +308,9 @@ func _process(delta: float) -> void:
 		return
 
 	var desired := _compute_desired_camera()
-	var pos_alpha := 1.0 - exp(-4.5 * delta)
-	var look_alpha := 1.0 - exp((-9.0 if replay_cam_active else -6.0) * delta)
-	var fov_alpha := 1.0 - exp(-4.0 * delta)
+	var pos_alpha := 1.0 - exp(-4.5 * dt)
+	var look_alpha := 1.0 - exp((-9.0 if replay_cam_active else -6.0) * dt)
+	var fov_alpha := 1.0 - exp(-4.0 * dt)
 
 	current_cam_pos = current_cam_pos.lerp(desired["pos"], pos_alpha)
 	current_look_target = current_look_target.lerp(desired["look"], look_alpha)

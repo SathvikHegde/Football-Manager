@@ -131,6 +131,12 @@ var last_flutter_speed: float = -1.0
 var smoothed_speed: float = 0.0
 var smoothed_loco_vec: Vector2 = Vector2.ZERO
 var stride_phase: float = 0.0
+var visual_yaw: float = 0.0
+var prev_visual_yaw: float = 0.0
+var has_visual_yaw: bool = false
+var prev_local_fwd_speed: float = 0.0
+var smoothed_lean_x: float = 0.0
+var smoothed_lean_z: float = 0.0
 var contact_shadow_base_opacity: float = 0.48
 var playback_speed_mult: float = 1.0
 var is_playback_active: bool = true
@@ -519,6 +525,12 @@ func get_loaded_clip_names() -> PackedStringArray:
 
 func get_locomotion_blend_pos() -> Vector2:
 	return smoothed_loco_vec
+
+func get_stride_phase() -> float:
+	return stride_phase
+
+func get_visual_yaw() -> float:
+	return visual_yaw
 
 func set_label_visible(p_visible: bool) -> void:
 	if number_label:
@@ -1288,18 +1300,28 @@ func update_motion(
 	p_discontinuous: bool,
 	p_vel_3d: Vector3 = Vector3.INF
 ) -> void:
+	var clamped_delta := clampf(delta, 0.001, 0.1)
 	position = p_pos_3d
-	rotation.y = p_facing_rad - PI * 0.5
 	playback_speed_mult = maxf(0.25, p_playback_speed)
 	is_playback_active = p_is_playing
+
+	var target_yaw := p_facing_rad - PI * 0.5
+	if p_discontinuous or not has_visual_yaw:
+		visual_yaw = target_yaw
+		prev_visual_yaw = target_yaw
+		has_visual_yaw = true
+	else:
+		prev_visual_yaw = visual_yaw
+		visual_yaw = lerp_angle(visual_yaw, target_yaw, 1.0 - exp(-14.0 * clamped_delta))
+	rotation.y = visual_yaw
 
 	var world_vel := Vector3.ZERO
 	if p_vel_3d.is_finite():
 		world_vel = Vector3(p_vel_3d.x, 0.0, p_vel_3d.z)
-	elif has_prev_pos and not p_discontinuous and delta > 0.0001:
+	elif has_prev_pos and not p_discontinuous and clamped_delta > 0.0001:
 		var disp := p_pos_3d - prev_pos_3d
 		disp.y = 0.0
-		world_vel = disp / maxf(delta * playback_speed_mult, 0.001)
+		world_vel = disp / maxf(clamped_delta * playback_speed_mult, 0.001)
 	elif p_inst_speed > 0.0:
 		world_vel = -basis.z * p_inst_speed
 
@@ -1307,23 +1329,37 @@ func update_motion(
 	if world_vel.length_squared() < 0.0001 and target_speed > 0.01:
 		world_vel = -basis.z * target_speed
 
-	# Project world velocity into Player3D local frame (-Z forward, +X right)
+	# Project world velocity into Player3D visual local frame (-Z forward, +X right)
 	var local_vel := basis.inverse() * world_vel
+	var local_fwd_speed := -local_vel.z
 	var target_loco := Vector2(
 		clampf(local_vel.x, -5.0, 5.0),
-		clampf(-local_vel.z, -4.5, 8.5)
+		clampf(local_fwd_speed, -4.5, 8.5)
 	)
 
 	prev_pos_3d = p_pos_3d
 	has_prev_pos = true
 
+	var sim_dt := maxf(clamped_delta * playback_speed_mult, 0.001)
+	var accel_fwd := 0.0
+	var turn_rate := 0.0
 	if p_discontinuous:
 		smoothed_loco_vec = target_loco
 		smoothed_speed = clampf(target_speed, 0.0, 9.5)
+		prev_local_fwd_speed = local_fwd_speed
+		smoothed_lean_x = 0.0
+		smoothed_lean_z = 0.0
 	else:
-		var alpha := 1.0 - exp(-12.0 * clampf(delta, 0.001, 0.1))
+		var alpha := 1.0 - exp(-12.0 * clamped_delta)
 		smoothed_loco_vec = smoothed_loco_vec.lerp(target_loco, alpha)
 		smoothed_speed = lerpf(smoothed_speed, clampf(target_speed, 0.0, 9.5), alpha)
+		if is_playback_active:
+			accel_fwd = clampf((local_fwd_speed - prev_local_fwd_speed) / sim_dt, -12.0, 12.0)
+			turn_rate = clampf(wrapf(visual_yaw - prev_visual_yaw, -PI, PI) / sim_dt, -10.0, 10.0)
+			prev_local_fwd_speed = local_fwd_speed
+
+	if is_playback_active and smoothed_speed > 0.35:
+		stride_phase = fposmod(stride_phase + clamped_delta * (4.0 + smoothed_speed * 1.4) * playback_speed_mult, TAU * 100.0)
 
 	if p_discontinuous or absf(smoothed_speed - last_flutter_speed) >= 0.25:
 		last_flutter_speed = smoothed_speed
@@ -1333,7 +1369,7 @@ func update_motion(
 
 	# Drive active one-shot countdown & Trip -> StandingUp follow-up chaining
 	if is_playback_active:
-		var scaled_dt := delta * playback_speed_mult
+		var scaled_dt := clamped_delta * playback_speed_mult
 		if active_action_timer > 0.0:
 			active_action_timer = maxf(0.0, active_action_timer - scaled_dt)
 			if active_action_timer <= 0.0:
@@ -1358,8 +1394,32 @@ func update_motion(
 		else:
 			anim_tree.set(&"parameters/LocoTimeScale/scale", 0.0)
 			anim_tree.set(&"parameters/ActionTimeScale/scale", 0.0)
+
+		# Subtle body lean/banking on skinned rig (suppressed on dives, trips, standing up, tackles)
+		if model_pivot:
+			var suppress_lean := (
+				active_action == &"GK_Dive_Left"
+				or active_action == &"GK_Dive_Right"
+				or active_action == &"Trip"
+				or active_action == &"StandingUp"
+				or active_action == &"Tackle"
+			)
+			if is_playback_active or p_discontinuous:
+				var target_roll := 0.0
+				var target_pitch := 0.0
+				if not suppress_lean and not p_discontinuous:
+					var speed_norm := clampf(smoothed_speed / 8.0, 0.0, 1.0)
+					# Account for model_pivot.rotation.y == PI (flips local X and Z relative to Player3D)
+					var yaw_sign := 1.0 if cos(model_pivot.rotation.y) >= 0.0 else -1.0
+					target_roll = yaw_sign * clampf(turn_rate * speed_norm * 0.032, -0.14, 0.14)
+					target_pitch = -yaw_sign * clampf(accel_fwd * 0.015, -0.10, 0.10)
+				var lean_alpha := 1.0 if p_discontinuous else (1.0 - exp(-10.0 * clamped_delta))
+				smoothed_lean_x = lerpf(smoothed_lean_x, target_pitch, lean_alpha)
+				smoothed_lean_z = lerpf(smoothed_lean_z, target_roll, lean_alpha)
+			model_pivot.rotation.x = smoothed_lean_x
+			model_pivot.rotation.z = smoothed_lean_z
 	else:
-		_update_fallback_pose(delta)
+		_update_fallback_pose(clamped_delta)
 
 	if contact_shadow:
 		var lift := 0.0
@@ -1376,8 +1436,6 @@ func _update_fallback_pose(delta: float) -> void:
 	if not model_pivot:
 		return
 	var speed_norm := clampf(smoothed_speed / 8.0, 0.0, 1.0)
-	if is_playback_active and smoothed_speed > 0.35:
-		stride_phase += delta * (4.0 + smoothed_speed * 1.4) * playback_speed_mult
 
 	var bob_y := absf(sin(stride_phase)) * 0.055 * speed_norm
 	var lean_x := -speed_norm * 0.18
@@ -1489,9 +1547,16 @@ func clear_one_shots() -> void:
 
 func reset_motion() -> void:
 	has_prev_pos = false
+	has_visual_yaw = false
+	prev_local_fwd_speed = 0.0
+	smoothed_lean_x = 0.0
+	smoothed_lean_z = 0.0
 	smoothed_speed = 0.0
 	smoothed_loco_vec = Vector2.ZERO
 	stride_phase = 0.0
+	if model_pivot and using_skinned_model:
+		model_pivot.rotation.x = 0.0
+		model_pivot.rotation.z = 0.0
 	clear_one_shots()
 	if using_skinned_model and anim_tree:
 		anim_tree.set(&"parameters/Locomotion/blend_position", Vector2.ZERO)
