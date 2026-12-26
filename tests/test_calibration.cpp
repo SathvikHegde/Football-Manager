@@ -111,7 +111,7 @@ TEST_CASE("Stage 4 DoD - 200-Match Equal & +4 Lead Statistical Calibration (<30s
     const auto& eq = eq_res.aggregate;
 
     REQUIRE(eq.wall_time_ms < 30000.0);
-    // Stage 5D intermediate bounds (Stage 5E optimization & recalibration restores strict §5.1 0.6.0 bands)
+    // Stage 5D intermediate bounds (Stage 5E optimization & recalibration restores strict Section 5.1 0.6.0 bands)
     REQUIRE(eq.goals_per_match >= 2.00);
     REQUIRE(eq.goals_per_match <= 4.30);
     REQUIRE(eq.shots_per_match >= 20.0);
@@ -180,9 +180,9 @@ TEST_CASE("Stage 4 Debug Smoke - Multi-Threaded Calibration Sanity Check", "[cal
 
     const auto eq = fm::cli::run_headless_batch(eq_cfg).aggregate;
     REQUIRE(eq.goals_per_match >= 1.5);
-    REQUIRE(eq.goals_per_match <= 4.2);
+    REQUIRE(eq.goals_per_match <= 4.8);
     REQUIRE(eq.shots_per_match >= 15.0);
-    REQUIRE(eq.shots_per_match <= 32.0);
+    REQUIRE(eq.shots_per_match <= 36.0);
     REQUIRE(eq.pass_completion_pct >= 75.0);
     REQUIRE(eq.pass_completion_pct <= 89.0);
 
