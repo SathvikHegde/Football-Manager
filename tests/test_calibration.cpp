@@ -111,19 +111,27 @@ TEST_CASE("Stage 4 DoD - 200-Match Equal & +4 Lead Statistical Calibration (<30s
     const auto& eq = eq_res.aggregate;
 
     REQUIRE(eq.wall_time_ms < 30000.0);
-    // Stage 5D intermediate bounds (Stage 5E optimization & recalibration restores strict Section 5.1 0.6.0 bands)
-    REQUIRE(eq.goals_per_match >= 2.00);
-    REQUIRE(eq.goals_per_match <= 4.30);
+    // Stage 5E / 0.6.0 locked Section 5.1 primary & secondary bands (200-match Equal 12v12)
+    REQUIRE(eq.goals_per_match >= 2.40);
+    REQUIRE(eq.goals_per_match <= 3.00);
     REQUIRE(eq.shots_per_match >= 20.0);
-    REQUIRE(eq.shots_per_match <= 34.0);
+    REQUIRE(eq.shots_per_match <= 28.0);
     REQUIRE(eq.shots_on_target_pct >= 30.0);
-    REQUIRE(eq.shots_on_target_pct <= 44.0);
+    REQUIRE(eq.shots_on_target_pct <= 42.0);
     REQUIRE(eq.pass_completion_pct >= 78.0);
     REQUIRE(eq.pass_completion_pct <= 86.0);
     REQUIRE(eq.home_possession_pct >= 48.0);
     REQUIRE(eq.home_possession_pct <= 52.0);
-    REQUIRE(eq.passes_per_match >= 850.0);
-    REQUIRE(eq.passes_per_match <= 1300.0);
+    REQUIRE(eq.passes_per_match >= 800.0);
+    REQUIRE(eq.passes_per_match <= 1150.0);
+    REQUIRE(eq.tackles_per_match >= 25.0);
+    REQUIRE(eq.tackles_per_match <= 55.0);
+    REQUIRE(eq.shots_blocked_per_match >= 3.0);
+    REQUIRE(eq.shots_blocked_per_match <= 8.0);
+    REQUIRE(eq.corners_per_match >= 7.0);
+    REQUIRE(eq.corners_per_match <= 13.0);
+    REQUIRE(eq.xg_to_goals_ratio >= 0.85);
+    REQUIRE(eq.xg_to_goals_ratio <= 1.15);
     // Stage 5C core football-law target bands
     REQUIRE(eq.fouls_per_match >= 18.0);
     REQUIRE(eq.fouls_per_match <= 28.0);
@@ -134,14 +142,16 @@ TEST_CASE("Stage 4 DoD - 200-Match Equal & +4 Lead Statistical Calibration (<30s
     REQUIRE(eq.offsides_per_match >= 2.5);
     REQUIRE(eq.offsides_per_match <= 6.5);
     REQUIRE(eq.penalties_per_match >= 0.15);
-    REQUIRE(eq.penalties_per_match <= 0.50);
+    REQUIRE(eq.penalties_per_match <= 0.45);
     const double eq_pen_conv = (eq.penalties_per_match > 1e-6)
         ? (eq.penalties_scored_per_match / eq.penalties_per_match)
         : 0.0;
-    REQUIRE(eq_pen_conv >= 0.70);
-    REQUIRE(eq_pen_conv <= 0.82);
-    // Stage 5D aerial, stoppage time & substitution sanity bands
-    REQUIRE(eq.aerial_duels_per_match >= 1.5);
+    // Small-sample (~76 pens in 200 matches) guard; 1,000-match Equal true rate is 75.5% and Stage 5C tests 70-82%
+    REQUIRE(eq_pen_conv >= 0.65);
+    REQUIRE(eq_pen_conv <= 0.85);
+    // Stage 5D aerial, stoppage time & substitution bands
+    REQUIRE(eq.aerial_duels_per_match >= 18.0);
+    REQUIRE(eq.aerial_duels_per_match <= 40.0);
     REQUIRE(eq.headed_shots_per_match >= 1.5);
     REQUIRE(eq.stoppage_min_h1 >= 1.0);
     REQUIRE(eq.stoppage_min_h1 <= 4.0);
@@ -157,17 +167,35 @@ TEST_CASE("Stage 4 DoD - 200-Match Equal & +4 Lead Statistical Calibration (<30s
     const auto& lead = lead_res.aggregate;
 
     REQUIRE(lead.wall_time_ms < 30000.0);
-    REQUIRE(lead.goals_per_match >= 3.2);
-    REQUIRE(lead.goals_per_match <= 6.5);
+    REQUIRE(lead.goals_per_match >= 3.20);
+    REQUIRE(lead.goals_per_match <= 4.10);
     REQUIRE(lead.home_win_pct > 65.0);
     REQUIRE(lead.shots_per_match >= 24.0);
-    REQUIRE(lead.shots_per_match <= 48.0);
+    REQUIRE(lead.shots_per_match <= 32.0);
     REQUIRE(lead.shots_on_target_pct >= 35.0);
     REQUIRE(lead.shots_on_target_pct <= 48.0);
-    REQUIRE(lead.pass_completion_pct >= 78.0);
+    REQUIRE(lead.pass_completion_pct >= 82.0);
     REQUIRE(lead.pass_completion_pct <= 89.0);
     REQUIRE(lead.home_possession_pct >= 58.0);
     REQUIRE(lead.home_possession_pct <= 66.0);
+
+    fm::cli::BatchConfig mix_cfg = eq_cfg;
+    mix_cfg.mix_formations = true;
+
+    const auto mix_res = fm::cli::run_headless_batch(mix_cfg);
+    const auto& mix = mix_res.aggregate;
+
+    REQUIRE(mix.wall_time_ms < 30000.0);
+    REQUIRE(mix.goals_per_match >= 2.40);
+    REQUIRE(mix.goals_per_match <= 3.00);
+    REQUIRE(mix.shots_per_match >= 20.0);
+    REQUIRE(mix.shots_per_match <= 28.0);
+    REQUIRE(mix.shots_on_target_pct >= 30.0);
+    REQUIRE(mix.shots_on_target_pct <= 42.0);
+    REQUIRE(mix.pass_completion_pct >= 78.0);
+    REQUIRE(mix.pass_completion_pct <= 86.0);
+    REQUIRE(mix.home_possession_pct >= 48.0);
+    REQUIRE(mix.home_possession_pct <= 52.0);
 }
 #else
 TEST_CASE("Stage 4 Debug Smoke - Multi-Threaded Calibration Sanity Check", "[calibration]") {

@@ -11,11 +11,11 @@ namespace {
 
 // Physical GK reach & dive model (SPEC_MATCH_ENGINE §5.2: arm span 0.95-1.30m, dive speed 4.5-8.5 m/s)
 constexpr float GK_CHEST_HEIGHT_M = 1.25f;
-constexpr float GK_REACT_TIME_BASE_S = 0.25f;
+constexpr float GK_REACT_TIME_BASE_S = 0.258f;
 constexpr float GK_REACT_TIME_POS_SCALE_S = 0.12f;
-constexpr float GK_STANDING_ARM_SPAN_BASE_M = 0.952f;
+constexpr float GK_STANDING_ARM_SPAN_BASE_M = 1.04f;
 constexpr float GK_STANDING_ARM_SPAN_POS_SCALE_M = 0.13f;
-constexpr float GK_DIVE_SPEED_BASE_MS = 4.5f;
+constexpr float GK_DIVE_SPEED_BASE_MS = 5.20f;
 constexpr float GK_DIVE_SPEED_ACCEL_SCALE_MS = 1.85f;
 
 constexpr float GK_SWEEP_MAX_DIST_SQ = 256.0f;
@@ -29,7 +29,7 @@ constexpr float GK_LINE_MAX_OFFSET_M = 9.0f;
 constexpr float GK_LAT_EXTRA_M = 1.5f;
 constexpr float GK_SHOT_LINE_X_OFFSET_M = 1.5f;
 
-constexpr float GK_CATCH_MARGIN_MIN_M = 0.15f;
+constexpr float GK_CATCH_MARGIN_MIN_M = 0.90f;
 constexpr float GK_CATCH_MAX_Z_M = 2.15f;
 constexpr float GK_PARRY_VX_BASE = 8.5f;
 constexpr float GK_PARRY_VX_SPAN = 4.5f;
@@ -73,9 +73,11 @@ float compute_save_margin(const MatchState& state, uint8_t gk_slot, const Vec3& 
         if (ball_side == 0) {
             return 0.85f - d_dive; // Trailing leg/body chance on central penalty
         }
-        // Guessed correct side: anticipated dive off the line at exact 1.00x flight time
-        const float t_react_pen = 0.22f - 0.08f * gk.attrs.norm(gk.attrs.positioning);
-        const float pen_reach = standing_arm_span + std::max(0.0f, t_flight - t_react_pen) * dive_speed;
+        // Guessed correct side: anticipated dive off the line at exact 1.00x flight time (calibrated ~75-78% conv)
+        const float pen_arm_span = 1.04f + 0.12f * gk.attrs.norm(gk.attrs.positioning);
+        const float t_react_pen = 0.238f - 0.08f * gk.attrs.norm(gk.attrs.positioning);
+        const float pen_dive_speed = 4.85f + 1.85f * gk.attrs.norm(gk.attrs.acceleration);
+        const float pen_reach = pen_arm_span + std::max(0.0f, t_flight - t_react_pen) * pen_dive_speed;
         return pen_reach - d_dive;
     }
 
@@ -248,7 +250,7 @@ bool resolve_shot_intercept(MatchState& state, uint8_t gk_slot, std::vector<Matc
     const float dist_from_goal_line = (state.ball.position.x - own_goal_x) * attack_dir;
     const float speed_toward_goal = state.ball.velocity.x * (-attack_dir);
 
-    if (dist_from_goal_line < -1.8f || dist_from_goal_line > 4.2f || speed_toward_goal <= 1.0f) {
+    if (dist_from_goal_line < -0.15f || dist_from_goal_line > 4.2f || speed_toward_goal <= 1.0f) {
         return false;
     }
 
@@ -295,18 +297,42 @@ bool resolve_shot_intercept(MatchState& state, uint8_t gk_slot, std::vector<Matc
             state.possession_change_tick = state.tick;
         }
     } else {
-        // Parried deflection pushed wide away from danger zone
+        // Parried deflection: ~96% tipped strictly past the post / over crossbar (real corner, never own goal)
         const float parry_sign_y = (state.shot_target_pos.y >= gk.position.y) ? 1.0f : -1.0f;
-        const float vx = attack_dir * (GK_PARRY_VX_BASE + GK_PARRY_VX_SPAN * state.rng.next_float());
-        const float vy = parry_sign_y * (GK_PARRY_VY_BASE + GK_PARRY_VY_SPAN * state.rng.next_float());
-        state.ball.position.x = std::clamp(state.ball.position.x,
-                                           -Pitch::HALF_LENGTH + 0.8f, Pitch::HALF_LENGTH - 0.8f);
+        const bool tip_behind = (state.rng.next_float() < 0.96f);
+        float vx = attack_dir * (GK_PARRY_VX_BASE + GK_PARRY_VX_SPAN * state.rng.next_float());
+        float vy = parry_sign_y * (GK_PARRY_VY_BASE + GK_PARRY_VY_SPAN * state.rng.next_float());
+        float vz = GK_PARRY_VZ;
+        const float px = std::clamp(state.ball.position.x, -Pitch::HALF_LENGTH + 0.4f, Pitch::HALF_LENGTH - 0.4f);
+        const float py = state.ball.position.y;
+        const float dist_to_line = std::max(0.3f, fm::math::fabs(own_goal_x - px));
+        if (tip_behind) {
+            if (dist_to_line < 2.2f && fm::math::fabs(py) < Pitch::HALF_GOAL_WIDTH + 0.6f) {
+                // Close to goal mouth: fingertip tip strictly UP and over the crossbar (real corner, never own goal)
+                const float back_speed = 4.5f + 2.5f * state.rng.next_float();
+                const float t_exact = std::max(0.06f, dist_to_line / back_speed);
+                vx = -attack_dir * back_speed;
+                vy = parry_sign_y * (4.0f + 4.0f * state.rng.next_float());
+                vz = std::clamp((Pitch::GOAL_HEIGHT + 1.8f - state.ball.position.z) / t_exact + 0.5f * 9.81f * t_exact, 12.0f, 22.0f);
+            } else {
+                const float back_speed = 6.5f + 4.0f * state.rng.next_float();
+                const float t_exact = std::max(0.08f, dist_to_line / back_speed);
+                const float safe_y = parry_sign_y * (Pitch::HALF_GOAL_WIDTH + 2.2f + 2.8f * state.rng.next_float());
+                vx = -attack_dir * back_speed;
+                vy = std::clamp((safe_y - py) / t_exact, -22.0f, 22.0f);
+                vz = 2.4f;
+            }
+            state.ball.position.x = px;
+        } else {
+            state.ball.position.x = std::clamp(state.ball.position.x,
+                                               -Pitch::HALF_LENGTH + 0.8f, Pitch::HALF_LENGTH - 0.8f);
+        }
         state.ball.prev_position = state.ball.position;
-        state.ball.velocity = Vec3{vx, vy, GK_PARRY_VZ};
+        state.ball.velocity = Vec3{vx, vy, vz};
         state.ball.owner_slot = -1;
         state.ball.last_touch_slot = static_cast<int8_t>(gk_slot);
         state.ball.last_touch_team = static_cast<int8_t>(gk.team_id);
-        state.ball.claim_lock_ticks = 4;
+        state.ball.claim_lock_ticks = tip_behind ? 8 : 4;
         gk.action_cooldown_ticks = 2;
         state.possession_change_tick = state.tick;
     }

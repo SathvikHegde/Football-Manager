@@ -38,14 +38,15 @@ void step(PlayerAgent& player, const Vec2& target_pos, float dt) {
     float max_speed = calculate_max_speed(player.attrs, player.stamina_pct);
     float max_accel = calculate_max_accel(player.attrs);
 
-    Vec2 target_dir = to_target.normalized();
+    Vec2 target_dir{to_target.x / dist, to_target.y / dist};
     Vec2 target_vel = target_dir * std::min(dist / dt, max_speed);
 
     Vec2 vel_diff = target_vel - player.velocity;
-    float req_accel = vel_diff.length() / dt;
+    float vel_diff_len = vel_diff.length();
+    float req_accel = vel_diff_len / dt;
 
     Vec2 applied_accel = (req_accel > max_accel && req_accel > 0.0001f)
-        ? vel_diff.normalized() * max_accel
+        ? Vec2{vel_diff.x / vel_diff_len, vel_diff.y / vel_diff_len} * max_accel
         : vel_diff * (1.0f / dt);
 
     player.velocity = player.velocity + applied_accel * dt;
@@ -74,21 +75,32 @@ void apply_soft_separation(std::array<PlayerAgent, 22>& players, int8_t pinned_s
     constexpr float max_step_sq = SEPARATION_MAX_STEP * SEPARATION_MAX_STEP;
 
     std::array<Vec2, 22> deltas{};
-
+    std::array<uint8_t, 22> active{};
+    std::size_t active_count = 0;
     for (std::size_t i = 0; i < players.size(); ++i) {
+        if (!players[i].sent_off) {
+            active[active_count++] = static_cast<uint8_t>(i);
+        }
+    }
+
+    for (std::size_t ai = 0; ai < active_count; ++ai) {
+        const std::size_t i = active[ai];
         const auto& a = players[i];
-        if (a.sent_off) continue;
-        for (std::size_t j = i + 1; j < players.size(); ++j) {
+        const bool a_fixed = (a.role == RoleId::Goalkeeper || static_cast<int8_t>(i) == pinned_slot);
+        for (std::size_t bi = ai + 1; bi < active_count; ++bi) {
+            const std::size_t j = active[bi];
             const auto& b = players[j];
-            if (b.sent_off) continue;
-            const Vec2 diff = b.position - a.position;
-            const float dist_sq = diff.length_sq();
+            const float dx = b.position.x - a.position.x;
+            if (dx >= min_dist || dx <= -min_dist) continue;
+            const float dy = b.position.y - a.position.y;
+            if (dy >= min_dist || dy <= -min_dist) continue;
+
+            const float dist_sq = dx * dx + dy * dy;
             if (dist_sq >= min_dist_sq) {
                 continue;
             }
 
-            float wi = (a.role == RoleId::Goalkeeper || static_cast<int8_t>(i) == pinned_slot)
-                ? GK_SEPARATION_WEIGHT : 1.0f;
+            float wi = a_fixed ? GK_SEPARATION_WEIGHT : 1.0f;
             float wj = (b.role == RoleId::Goalkeeper || static_cast<int8_t>(j) == pinned_slot)
                 ? GK_SEPARATION_WEIGHT : 1.0f;
             const float w_sum = wi + wj;
@@ -103,7 +115,7 @@ void apply_soft_separation(std::array<PlayerAgent, 22>& players, int8_t pinned_s
             float dist = 0.0f;
             if (dist_sq > SEPARATION_EPS_SQ) {
                 dist = std::sqrt(dist_sq);
-                normal = diff * (1.0f / dist);
+                normal = Vec2{dx, dy} * (1.0f / dist);
             }
             const float overlap = min_dist - dist;
             const float push = overlap * SEPARATION_STIFFNESS;
@@ -113,7 +125,8 @@ void apply_soft_separation(std::array<PlayerAgent, 22>& players, int8_t pinned_s
         }
     }
 
-    for (std::size_t i = 0; i < players.size(); ++i) {
+    for (std::size_t ai = 0; ai < active_count; ++ai) {
+        const std::size_t i = active[ai];
         const float d2 = deltas[i].length_sq();
         if (d2 <= 1e-8f) {
             continue;

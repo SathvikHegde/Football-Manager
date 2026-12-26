@@ -19,7 +19,7 @@ public:
         uint8_t loose_recoveries_away{0};
     };
 
-    MatchSimulator() = default;
+    MatchSimulator();
 
     void reset(uint64_t seed = 12345);
     void initialize_match(MatchState& state,

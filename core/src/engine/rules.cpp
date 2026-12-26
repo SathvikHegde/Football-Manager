@@ -867,6 +867,7 @@ void MatchRules::execute_restart(MatchState& state, std::vector<MatchEvent>& eve
     // Select best open teammate inside safe pitch interior
     int8_t best_target = -1;
     float best_score = -1e9f;
+    const bool long_goal_kick = (prev_state == PlayState::GoalKick) && (state.rng.next_float() < 0.94f);
 
     for (int8_t i = min_slot; i <= max_slot; ++i) {
         if (i == taker_slot) continue;
@@ -908,6 +909,11 @@ void MatchRules::execute_restart(MatchState& state, std::vector<MatchEvent>& eve
             if (mate.position.x * attack_dir > 30.0f && std::abs(mate.position.y) < 16.0f) {
                 score += 18.0f;
             }
+        } else if (prev_state == PlayState::GoalKick && long_goal_kick) {
+            if (d < 26.0f) continue;
+            // Contested long goal kick toward midfielders/forwards
+            score = (mate.position.x - ball_2d.x) * attack_dir * 0.65f - std::abs(d - 42.0f) * 0.30f;
+            if (mate.role == RoleId::Forward || mate.role == RoleId::Midfielder) score += 10.0f;
         } else {
             score += (mate.position.x - ball_2d.x) * attack_dir * 0.25f;
         }
@@ -949,8 +955,8 @@ void MatchRules::execute_restart(MatchState& state, std::vector<MatchEvent>& eve
     } else if (prev_state == PlayState::GoalKick) {
         speed = std::clamp(16.0f + dist * 0.35f, 16.0f, 26.0f);
         if (dist > 18.0f) {
-            const float est_t = std::clamp(dist / std::max(speed * 0.85f, 1.0f), 0.9f, 2.2f);
-            vz = std::clamp((2.10f + 0.5f * 9.81f * est_t * est_t) / est_t, 5.2f, 9.8f);
+            const float est_t = std::clamp(dist / std::max(speed * 0.85f, 1.0f), 0.9f, 2.3f);
+            vz = std::clamp((2.20f + 0.5f * 9.81f * est_t * est_t) / est_t, 5.4f, 10.6f);
         } else {
             vz = 3.2f;
         }

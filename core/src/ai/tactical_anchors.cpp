@@ -49,10 +49,10 @@ constexpr float WIDE_MID_CLAMP_MAX_M = 28.0f;
 constexpr float WIDE_MID_TUCK_START_X = 15.0f;
 constexpr float WIDE_MID_TUCK_SPAN_M = 22.0f;
 constexpr float WIDE_MID_TUCK_MAX_M = 14.0f;
-constexpr float ATT_WINGER_TUCK_SPAN_M = 30.0f;
-constexpr float ATT_WINGER_TUCK_RATIO = 0.52f;
-constexpr float ATT_WINGER_MIN_WIDTH_M = 7.5f;
-constexpr float ATT_WINGER_MAX_WIDTH_M = 16.0f;
+constexpr float ATT_WINGER_TUCK_SPAN_M = 28.0f;
+constexpr float ATT_WINGER_TUCK_RATIO = 0.72f;
+constexpr float ATT_WINGER_MIN_WIDTH_M = 4.2f;
+constexpr float ATT_WINGER_MAX_WIDTH_M = 10.0f;
 
 // Stage 5B: Passing-directness vertical stretch / compression around neutral 0.5
 constexpr float DIRECT_FWD_DEPTH_SPAN_M = 8.0f;

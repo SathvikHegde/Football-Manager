@@ -466,6 +466,7 @@ TEST_CASE("Stage 5A - Tackle Intent Gate, Cooldown & Approach Angle Realism", "[
         state.players[9].facing_rad = carrier_facing;
         state.players[9].current_action = fm::ActionType::Dribble;
         state.players[9].action_target_pos = fm::Vec2{0.0f, 0.0f};
+        state.players[9].ball_control_ticks = 2; // Keep carrier dribbling so cadence doesn't swap to Shield
         state.players[9].attrs.dribbling = 12;
 
         state.players[13].position = fm::Vec2{def_x, 0.0f};

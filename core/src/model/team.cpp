@@ -71,6 +71,7 @@ PlayerAttributes make_role_attributes(RoleId role, uint8_t base_rating) noexcept
             attrs.dribbling    = clamp_attr(base + 2);
             attrs.vision       = clamp_attr(base + 1);
             attrs.stamina      = clamp_attr(base + 1);
+            attrs.shooting     = clamp_attr(base + 1);
             attrs.tackling     = clamp_attr(base - 2);
             attrs.positioning  = clamp_attr(base - 1);
             break;

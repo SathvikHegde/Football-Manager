@@ -2,7 +2,7 @@
 
 A deterministic **C++20** 20 Hz football match simulation engine paired with a dual **2D & 3D Godot 4.8** match viewer via GDExtension, checkpointed mid-match tactical rollback, and a multi-threaded headless calibration harness.
 
-> **Current Status:** **Stage 4.7C / Engine `0.5.0`** (All planned Stages 0–4, 4.5A–4.5C, 4.6A–4.6C, 4.7A–4.7C visual broadcast pipeline, and Audit Remediation Phases R1–R4 complete)
+> **Current Status:** **Stage 4.7C / Engine `0.6.0`** (All planned Stages 0–4, 4.5A–4.5C, 4.6A–4.6C, 4.7A–4.7C visual broadcast pipeline, Audit Remediation Phases R1–R4, and Match Engine Realism/Laws/Performance Stages **5A–5E** complete)
 
 ---
 
@@ -30,9 +30,9 @@ A deterministic **C++20** 20 Hz football match simulation engine paired with a d
 
 ## Feature Highlights
 
-- **Cross-OS Deterministic C++20 20 Hz Match Engine (`fm_core` `0.5.0`):** Fixed `0.05 s` tick physics (swept collisions, 3D parabolic ball trajectory, drag, Magnus spin, turf bounce/friction, woodwork rebounds), pure IEEE-754 transcendental math (`det_math.hpp`), 4-layer tactical AI (`TeamPhase`, dynamic anchors, utility scoring, goalkeeper angle-bisector positioning & save evaluation), and strict PRNG routing via `MatchState::rng`.
-- **90-Checkpoint Mid-Match Tactical Rollback (`CheckpointManager`):** Captures full `MatchState` snapshots every `1,200` ticks (1 match minute) and supports instant mid-match formation, defensive line, and pressing changes with deterministic re-simulation.
-- **Multi-Threaded Calibration CLI (`fm_sim_cli`):** Runs 200-match 8-thread calibration batches in ~6 seconds, outputs per-match telemetry CSVs, and validates aggregate targets (`--validate`).
+- **Cross-OS Deterministic C++20 20 Hz Match Engine (`fm_core` `0.6.0`):** Fixed `0.05 s` tick physics (swept collisions, 3D parabolic ball trajectory, drag, Magnus spin, turf bounce/friction, woodwork rebounds, defender shot blocks), pure IEEE-754 transcendental math (`det_math.hpp`), full core football laws (**offside**, **fouls**, **yellow/red cards**, **free-kick walls**, **penalties**, **aerial duels/headers & wing crossing**, **dynamic stoppage time**, **5-sub / 3-window 7-player bench substitutions**), soft player separation, calibrated logistic xG, 4-layer tactical AI with per-tick spatial cache & `0` steady-state heap allocations in `step_tick()`, and strict PRNG routing via `MatchState::rng`.
+- **90+ Checkpoint Mid-Match Tactical Rollback (`CheckpointManager`):** Captures full `MatchState` snapshots every `1,200` ticks (1 match minute, including stoppage time) and supports instant mid-match formation, defensive line, pressing, passing directness, and tempo changes with deterministic re-simulation.
+- **Multi-Threaded Calibration CLI (`fm_sim_cli`):** Runs 200-match 8-thread calibration batches in ~8 s (including full Stage 5C/5D laws & stoppage time), exports extended per-match telemetry CSVs (shot zones, goal types, turnover taxonomy, discipline, aerials, subs, stoppage), and validates aggregate targets (`--validate`).
 - **Godot 4.8 Forward+ Showcase 3D & 2D Viewer (`godot_client/`):**
   - **AgX Lighting & 5 Weather Presets:** `Crisp Daylight`, `Golden Hour` (diagonal roof-truss & lattice shadows), `Overcast` (drifting fBM cloud shadows), `Floodlit Night`, and `Night Rain` (wet-only SSR, puddles, rain streaks, volumetric fog & Fresnel floodlight cones).
   - **Crisp Optics & Turf Fidelity:** `Medium` / `High` / `Ultra` / `Extreme ("Max")` presets (`MSAA` `0`/`2×`/`4×`, `16×` AF, `1.25×` supersampling on `Max`), stacked **3D grass blade shells** (`0`/`4`/`6`/`9` layers with wind & entity flattening), `1024×512` dynamic persistent **turf-scuff canvas** (slide tackles, cuts, GK dives, ball dents), anamorphic floodlight flares, edge CA, vignette, and sliding **rain-on-lens droplets**.
@@ -60,6 +60,7 @@ A deterministic **C++20** 20 Hz football match simulation engine paired with a d
 | [SPEC_REMEDIATION.md](SPEC_REMEDIATION.md) | Completed | Audit remediation roadmap (Phases R1–R4) and physical calibration guardrails |
 | [SPEC_ULTRA_GFX.md](SPEC_ULTRA_GFX.md) | Completed | Self-contained procedural graphics-maxxing blueprint (Stages 4.6A–4.6C, zero downloads) |
 | [SPEC_ULTRA_GFX_2.md](SPEC_ULTRA_GFX_2.md) | Completed | Hyper-polish & next-tier graphics spec (Stages 4.7A–4.7C: grass shells, scars, optics, kits, refs, flyover, 2-angle replay; procedural audio reverted per repo history) |
+| [SPEC_MATCH_ENGINE.md](SPEC_MATCH_ENGINE.md) | Completed | Match engine realism, core football laws, calibration & hot-loop performance spec (`fm_core` `0.5.0` → `0.6.0`, Stages 5A–5E) |
 | [PROGRESS.md](PROGRESS.md) | Living log | Stage-by-stage completion log, verified commands & calibration benchmarks |
 | [godot_client/assets/README_ASSETS.md](godot_client/assets/README_ASSETS.md) | Guide | Drop-in Mixamo/glTF character, animation clip & optional `stadium.glb` asset checklist |
 
@@ -202,7 +203,7 @@ godot --path godot_client
 | **`Intro` Button** | Toggle skippable pre-match `3.5 s` stadium flyover intro (any key/click skips) |
 | **`Esc`** | Exit Cinema Mode or abort active goal replay |
 | **`0'` / `HT` / `60'` / `75'` Quick Jump Buttons** | Jump to kickoff, half-time, minute 60, or minute 75 |
-| **Scrub Slider (`HSlider`)** | Click or drag to scrub across all `108,000` frames |
+| **Scrub Slider (`HSlider`)** | Click or drag to scrub across the full dynamic match duration (including stoppage time) |
 | **Tactical Rollback Panel (`Apply & Resim`)** | Edit team formation, defensive line, & pressing at current tick and re-simulate |
 | **Free Orbit (`F4`) Camera** | **`W`/`A`/`S`/`D`** to pan, **Right Mouse Drag** to orbit, **Scroll Wheel** to zoom |
 
