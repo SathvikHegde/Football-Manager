@@ -12,6 +12,8 @@ signal scuff_tackle_triggered(slot: int, pos_3d: Vector3)
 signal scuff_gk_dive_triggered(slot: int, pos_3d: Vector3, is_right: bool)
 signal linesman_flag_triggered(pos_3d: Vector3, duration_sec: float)
 
+const PlayerVisScript = preload("res://scripts/player_visual_3d.gd")
+
 const FLOATS_PER_EVENT: int = 6
 
 # Exact enum mapping matching core/include/fm/model/match_event.hpp
@@ -46,11 +48,6 @@ const EVT_FREE_KICK: int = 27
 const EVT_AERIAL_DUEL: int = 28
 const EVT_SUBSTITUTION: int = 29
 
-const PASS_LEAD_TICKS: int = 4
-const SHOT_LEAD_TICKS: int = 5
-const TACKLE_LEAD_TICKS: int = 4
-const SAVE_LEAD_TICKS: int = 5
-const RECEIVE_LEAD_TICKS: int = 2
 const GOAL_CELEBRATE_DELAY_TICKS: int = 2
 const HEADER_HEIGHT_M: float = 1.25
 const GK_DROPKICK_SPEED_MPS: float = 16.0
@@ -319,7 +316,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				elif primary_slot == 0 or primary_slot == 11:
 					pass_action = &"GK_Pass"
 				triggers.append({
-					"trigger_tick": maxi(0, evt_frame - PASS_LEAD_TICKS),
+					"trigger_tick": maxi(0, evt_frame - PlayerVisScript.get_action_lead_ticks(pass_action)),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,
@@ -334,7 +331,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					var recv_h := _sample_peak_ball_height(bridge, evt_frame, 4)
 					var recv_action: StringName = &"Header" if recv_h >= HEADER_HEIGHT_M else &"Receive"
 					triggers.append({
-						"trigger_tick": maxi(0, evt_frame - RECEIVE_LEAD_TICKS),
+						"trigger_tick": maxi(0, evt_frame - PlayerVisScript.get_action_lead_ticks(recv_action)),
 						"event_tick": evt_tick,
 						"event_type": evt_type,
 						"slot": recv_slot,
@@ -352,7 +349,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					var rel_speed := _sample_ball_launch_speed(bridge, evt_frame)
 					rel_action = &"GK_DropKick" if rel_speed > GK_DROPKICK_SPEED_MPS else &"GK_Pass"
 				triggers.append({
-					"trigger_tick": maxi(0, evt_frame - PASS_LEAD_TICKS),
+					"trigger_tick": maxi(0, evt_frame - PlayerVisScript.get_action_lead_ticks(rel_action)),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,
@@ -365,7 +362,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				var is_header_shot := (secondary_slot == -2) or (shot_h >= HEADER_HEIGHT_M)
 				var shot_action: StringName = &"Header" if is_header_shot else &"Shoot"
 				triggers.append({
-					"trigger_tick": maxi(0, evt_frame - SHOT_LEAD_TICKS),
+					"trigger_tick": maxi(0, evt_frame - PlayerVisScript.get_action_lead_ticks(shot_action)),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,
@@ -386,8 +383,9 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					"fx_strength": 1.0,
 				})
 			EVT_AERIAL_DUEL:
+				var aerial_lead := PlayerVisScript.get_action_lead_ticks(&"Header")
 				triggers.append({
-					"trigger_tick": maxi(0, evt_frame - RECEIVE_LEAD_TICKS),
+					"trigger_tick": maxi(0, evt_frame - aerial_lead),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,
@@ -397,7 +395,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				})
 				if secondary_slot >= 0 and secondary_slot < 22 and secondary_slot != primary_slot:
 					triggers.append({
-						"trigger_tick": maxi(0, evt_frame - RECEIVE_LEAD_TICKS),
+						"trigger_tick": maxi(0, evt_frame - aerial_lead),
 						"event_tick": evt_tick,
 						"event_type": evt_type,
 						"slot": secondary_slot,
@@ -407,7 +405,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 					})
 			EVT_TACKLE_WON:
 				triggers.append({
-					"trigger_tick": maxi(0, evt_frame - TACKLE_LEAD_TICKS),
+					"trigger_tick": maxi(0, evt_frame - PlayerVisScript.get_action_lead_ticks(&"Tackle")),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,
@@ -442,7 +440,7 @@ func load_events_packed(packed: PackedFloat32Array, bridge: Node) -> void:
 				var caught_owner := _sample_ball_owner(bridge, evt_frame + 2)
 				var save_action: StringName = &"GK_Catch" if (caught_owner == primary_slot) else _resolve_gk_dive_side(bridge, evt_tick, primary_slot)
 				triggers.append({
-					"trigger_tick": maxi(0, evt_frame - SAVE_LEAD_TICKS),
+					"trigger_tick": maxi(0, evt_frame - PlayerVisScript.get_action_lead_ticks(save_action)),
 					"event_tick": evt_tick,
 					"event_type": evt_type,
 					"slot": primary_slot,

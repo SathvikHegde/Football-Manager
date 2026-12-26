@@ -468,6 +468,8 @@ func update_frame_data(
 			continue
 		var inst_speed := p_speeds[i] if has_speeds else -1.0
 		var vel_3d := p_velocities[i] if has_vels else Vector3.INF
+		if p_node.has_method("set_has_ball"):
+			p_node.set_has_ball(p_ball_owner == i and p_play_state == PLAY_STATE_OPEN_PLAY)
 		p_node.update_motion(
 			dt,
 			p_3d,

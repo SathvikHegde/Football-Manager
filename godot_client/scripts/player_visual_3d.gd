@@ -38,23 +38,98 @@ const HOME_CAPTAIN_SLOT: int = 1
 const AWAY_CAPTAIN_SLOT: int = 12
 
 const ACTION_TIME_SCALES: Dictionary = {
-	&"Pass": 2.2,
-	&"Shoot": 2.2,
-	&"Tackle": 1.9,
-	&"GK_Dive_Left": 2.35,
-	&"GK_Dive_Right": 2.35,
-	&"GK_Catch": 1.5,
-	&"GK_Miss": 1.6,
-	&"GK_DropKick": 2.5,
-	&"GK_Pass": 2.3,
-	&"GK_Throw": 2.4,
-	&"Receive": 3.4,
-	&"Header": 2.2,
-	&"Trip": 1.6,
-	&"StandingUp": 1.6,
+	&"Pass": 1.45,
+	&"Shoot": 1.50,
+	&"Tackle": 1.50,
+	&"GK_Dive_Left": 1.75,
+	&"GK_Dive_Right": 1.75,
+	&"GK_Catch": 1.50,
+	&"GK_Miss": 1.60,
+	&"GK_DropKick": 1.70,
+	&"GK_Pass": 1.60,
+	&"GK_Throw": 1.65,
+	&"Receive": 1.75,
+	&"Header": 1.55,
+	&"Trip": 1.60,
+	&"StandingUp": 1.60,
 	&"Celebrate": 1.0,
 	&"FlagRaise": 1.0,
 }
+
+# Measured unscaled contact timestamps (seconds after clip trim_start) from Mixamo FBX probe:
+#   Pass (Soccer Pass.fbx, trim 0): RF v_peak=0.433s, strike=0.46s
+#   Shoot (Chip.fbx, trim 0): RF v_peak=0.500s, strike=0.49s
+#   Tackle (Soccer Tackle.fbx, trim 0): full slide extension RF.z=0.80, hY=0.23 at 0.52s
+#   GK_Dive_Left/Right (Goalkeeper Diving Save.fbx, trim_start=0.30): raw RH.x=-1.061@0.967s -> 0.68s
+#   GK_Catch (Goalkeeper Catch.fbx, trim 0): peak hands forward RH/LH.z=0.55 at 0.36s
+#   GK_DropKick (Goalkeeper Drop Kick.fbx, trim_start=1.45): raw RF v_peak=2.100s/strike=2.12s -> 0.67s
+#   GK_Pass (Goalkeeper Pass.fbx, trim_start=0.45): raw RH bowling release=1.20s -> 0.75s
+#   GK_Throw (Goalie Throw.fbx, trim_start=0.65): raw hand v_peak=1.617s/release=1.65s -> 1.00s
+#   Receive (Receive Soccerball.fbx, trim_end=1.55): RF cushion touch z=0.40 at 0.42s
+#   Header (Soccer Header.fbx, trim_start=0.40): raw head apex/snap=1.19s -> 0.79s
+const CLIP_CONTACT_TIME_SEC: Dictionary = {
+	&"Pass": 0.46,
+	&"Shoot": 0.49,
+	&"Tackle": 0.52,
+	&"GK_Dive_Left": 0.68,
+	&"GK_Dive_Right": 0.68,
+	&"GK_Catch": 0.36,
+	&"GK_DropKick": 0.67,
+	&"GK_Pass": 0.75,
+	&"GK_Throw": 1.00,
+	&"Receive": 0.42,
+	&"Header": 0.79,
+}
+
+# Raw measured Mixamo root-motion XZ speeds (m/s) before stripping hips XZ (reference ratios)
+const CLIP_RAW_SPEEDS: Dictionary = {
+	&"Idle": 0.0,
+	&"GK_Idle": 0.0,
+	&"Jog_Forward": 2.317,
+	&"Jog_Backward": 2.133,
+	&"Jog_Fwd_Left": 2.444,
+	&"Jog_Fwd_Right": 2.444,
+	&"Jog_Back_Left": 2.055,
+	&"Jog_Back_Right": 2.055,
+	&"Jog_Strafe_Left": 2.697,
+	&"Jog_Strafe_Right": 2.149,
+	&"GK_Sidestep_Left": 2.807,
+	&"GK_Sidestep_Right": 2.807,
+	&"Run_With_Ball": 2.499,
+}
+
+# Calibrated effective football ground speeds proportional to CLIP_RAW_SPEEDS (keeps loco_mult in [0.62, 1.55])
+const CLIP_REF_SPEEDS: Dictionary = {
+	&"Idle": 0.0,
+	&"GK_Idle": 0.0,
+	&"Jog_Forward": 3.45,
+	&"Jog_Backward": 3.18,
+	&"Jog_Fwd_Left": 3.64,
+	&"Jog_Fwd_Right": 3.64,
+	&"Jog_Back_Left": 3.06,
+	&"Jog_Back_Right": 3.06,
+	&"Jog_Strafe_Left": 4.02,
+	&"Jog_Strafe_Right": 3.20,
+	&"GK_Sidestep_Left": 4.18,
+	&"GK_Sidestep_Right": 4.18,
+	&"Run_With_Ball": 3.72,
+	&"Sprint": 4.95,
+}
+
+const ACTION_FADE_IN_SEC: float = 0.12
+const ACTION_FADE_OUT_SEC: float = 0.22
+const SNAPPY_FADE_IN_SEC: float = 0.08
+const UPPER_FADE_IN_SEC: float = 0.18
+const UPPER_FADE_OUT_SEC: float = 0.26
+const LOCO_SCALE_MIN: float = 0.62
+const LOCO_SCALE_MAX: float = 1.55
+
+static func get_action_lead_ticks(action_name: StringName) -> int:
+	if not CLIP_CONTACT_TIME_SEC.has(action_name):
+		return 0
+	var contact_sec := float(CLIP_CONTACT_TIME_SEC[action_name])
+	var act_scale := maxf(0.1, float(ACTION_TIME_SCALES.get(action_name, 1.0)))
+	return maxi(1, int(round((contact_sec / act_scale) * 20.0)))
 
 const ACTION_DURATIONS: Dictionary = {
 	&"Pass": 0.68,
@@ -155,13 +230,24 @@ var is_custom_role: bool = false
 
 var active_action: StringName = &""
 var active_action_timer: float = 0.0
+var active_action_slot: int = -1
+var slot_scales: Array[float] = [1.5, 1.5]
+var slot_timers: Array[float] = [0.0, 0.0]
+var pending_abort_slot: int = -1
+var pending_abort_timer: float = 0.0
+var active_upper_action: StringName = &""
+var active_upper_timer: float = 0.0
+var upper_action_scale: float = 1.0
+var upper_body_filter_paths: PackedStringArray = PackedStringArray()
+var has_ball: bool = false
+var on_ball_blend_weight: float = 0.0
 var pending_followup_action: StringName = &""
 var followup_countdown: float = 0.0
 
 var fallback_action: StringName = &""
 var fallback_action_timer: float = 0.0
 var fallback_action_duration: float = 0.5
-var current_action_scale: float = 1.6
+var current_action_scale: float = 1.5
 
 const PART_GENERIC: int = 5
 const PART_HAIR: int = 6
@@ -181,6 +267,10 @@ static var _cached_jersey_mat: ShaderMaterial = null
 static var _cached_jersey_mesh: ArrayMesh = null
 static var _cached_jersey_vp: SubViewport = null
 static var _cached_linesman_flag_mat: ShaderMaterial = null
+static var _cached_ease_curve: Curve = null
+static var _has_dedicated_sprint: bool = false
+static var _has_dedicated_celebrate: bool = false
+static var _sk_rel_path_cached: String = "Skeleton3D"
 static var _logged_fallback_info: bool = false
 
 func _enter_tree() -> void:
@@ -213,6 +303,10 @@ static func _clear_shared_cache() -> void:
 		_cached_jersey_vp.queue_free()
 	_cached_jersey_vp = null
 	_cached_linesman_flag_mat = null
+	_cached_ease_curve = null
+	_has_dedicated_sprint = false
+	_has_dedicated_celebrate = false
+	_logged_fallback_info = false
 
 static func ensure_jersey_atlas(host_node: Node) -> void:
 	if _cached_jersey_mat != null and _cached_jersey_mesh != null:
@@ -532,6 +626,40 @@ func get_stride_phase() -> float:
 func get_visual_yaw() -> float:
 	return visual_yaw
 
+func set_has_ball(p_has_ball: bool) -> void:
+	has_ball = p_has_ball
+
+func get_blend_space_sync() -> bool:
+	if using_skinned_model and anim_tree and anim_tree.tree_root is AnimationNodeBlendTree:
+		var bs := (anim_tree.tree_root as AnimationNodeBlendTree).get_node(&"Locomotion") as AnimationNodeBlendSpace2D
+		return bs.sync if bs else false
+	return false
+
+func get_upper_body_filter_paths() -> PackedStringArray:
+	return upper_body_filter_paths.duplicate()
+
+func get_active_action_slot() -> int:
+	return active_action_slot
+
+func get_active_action() -> StringName:
+	return active_action
+
+func get_active_upper_action() -> StringName:
+	return active_upper_action
+
+func has_dedicated_sprint() -> bool:
+	return _has_dedicated_sprint
+
+func has_dedicated_celebrate() -> bool:
+	return _has_dedicated_celebrate
+
+static func _get_ease_curve() -> Curve:
+	if _cached_ease_curve == null:
+		_cached_ease_curve = Curve.new()
+		_cached_ease_curve.add_point(Vector2(0.0, 0.0), 0.0, 0.0)
+		_cached_ease_curve.add_point(Vector2(1.0, 1.0), 0.0, 0.0)
+	return _cached_ease_curve
+
 func set_label_visible(p_visible: bool) -> void:
 	if number_label:
 		number_label.visible = p_visible and (not is_custom_role)
@@ -573,6 +701,7 @@ func _ensure_shared_assets() -> void:
 	if sk:
 		_extract_shared_materials(temp_inst)
 		var sk_rel_path := _relative_node_path(temp_inst, sk)
+		_sk_rel_path_cached = sk_rel_path
 		_cached_anim_lib = _build_shared_animation_library(sk, base_ap, sk_rel_path)
 	else:
 		push_warning("[PlayerVisual3D] Character asset %s has no Skeleton3D; using fallback capsule." % scene_path)
@@ -700,30 +829,35 @@ func _build_shared_animation_library(sk: Skeleton3D, base_ap: AnimationPlayer, s
 				lib.add_animation(std_name, embedded)
 
 	# 2. Load all local Mixamo FBX clips (23 clips total: 9 core + 14 Stage 4.6C)
+	# Phase offsets & trims measured via probe_clips_4_8c.gd / probe_gaits.gd so BlendSpace2D sync
+	# matches foot crossings and OneShot clips start without dead idle walk-ups.
+	_has_dedicated_sprint = false
+	_has_dedicated_celebrate = false
 	var clip_sources := {
 		"Idle": {"files": ["Offensive Idle.fbx", "Idle.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": false, "max_xz": 0.18},
 		"Jog_Forward": {"files": ["Jog Forward.fbx", "Jog.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
-		"Jog_Backward": {"files": ["Jog Backward.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
-		"Jog_Fwd_Left": {"files": ["Jog Forward Diagonal.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
-		"Jog_Back_Right": {"files": ["Jog Backward Diagonal.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
+		"Jog_Backward": {"files": ["Jog Backward.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0, "phase_shift": 0.4360},
+		"Jog_Fwd_Left": {"files": ["Jog Forward Diagonal.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0, "phase_shift": 0.4125},
+		"Jog_Back_Right": {"files": ["Jog Backward Diagonal.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0, "phase_shift": 0.0880},
 		"Jog_Strafe_Left": {"files": ["Jog Strafe Left.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
 		"Jog_Strafe_Right": {"files": ["Jog Strafe Right.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
-		"Sprint": {"files": ["Sprint.fbx", "Fast Run.fbx", "Run with ball.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
+		"Sprint": {"files": ["Sprint.fbx", "Fast Run.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
+		"Run_With_Ball": {"files": ["Run with ball.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0, "trim_start": 0.0, "trim_end": 0.8493},
 		"Pass": {"files": ["Soccer Pass.fbx", "Pass.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"Shoot": {"files": ["Shoot.fbx", "Soccer Shot.fbx", "Chip.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"Tackle": {"files": ["Soccer Tackle.fbx", "Tackle.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"GK_Idle": {"files": ["Goalkeeper Idle.fbx", "GK_Idle.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": false, "max_xz": 0.16},
 		"GK_Sidestep_Right": {"files": ["Goalkeeper Sidestep.fbx"], "loop": Animation.LOOP_LINEAR, "strip_xz": true, "max_xz": 0.0},
-		"GK_Dive_Right": {"files": ["Goalkeeper Diving Save.fbx", "GK_Dive_Right.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": false, "dive_clamp": 0.65},
-		"GK_Dive_Left": {"files": ["GK_Dive_Left.fbx", "Goalkeeper Diving Save Left.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": false, "dive_clamp": 0.65},
+		"GK_Dive_Right": {"files": ["Goalkeeper Diving Save.fbx", "GK_Dive_Right.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": false, "trim_start": 0.30, "dive_clamp": 0.65},
+		"GK_Dive_Left": {"files": ["GK_Dive_Left.fbx", "Goalkeeper Diving Save Left.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": false, "trim_start": 0.30, "dive_clamp": 0.65},
 		"Celebrate": {"files": ["Celebrate.fbx", "Victory.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"GK_Catch": {"files": ["Goalkeeper Catch.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"GK_Miss": {"files": ["Goalkeeper Miss.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
-		"GK_DropKick": {"files": ["Goalkeeper Drop Kick.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
-		"GK_Pass": {"files": ["Goalkeeper Pass.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
-		"GK_Throw": {"files": ["Goalie Throw.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
-		"Receive": {"files": ["Receive Soccerball.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
-		"Header": {"files": ["Soccer Header.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
+		"GK_DropKick": {"files": ["Goalkeeper Drop Kick.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0, "trim_start": 1.45, "trim_end": 3.55},
+		"GK_Pass": {"files": ["Goalkeeper Pass.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0, "trim_start": 0.45, "trim_end": 2.25},
+		"GK_Throw": {"files": ["Goalie Throw.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0, "trim_start": 0.65, "trim_end": 2.65},
+		"Receive": {"files": ["Receive Soccerball.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0, "trim_end": 1.55},
+		"Header": {"files": ["Soccer Header.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0, "trim_start": 0.40, "trim_end": 2.10},
 		"Trip": {"files": ["Soccer Trip.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 		"StandingUp": {"files": ["Standing Up.fbx"], "loop": Animation.LOOP_NONE, "strip_xz": true, "max_xz": 0.0},
 	}
@@ -731,6 +865,10 @@ func _build_shared_animation_library(sk: Skeleton3D, base_ap: AnimationPlayer, s
 	var fallback_notes: Array[String] = []
 	for clip_name in clip_sources.keys():
 		if lib.has_animation(clip_name):
+			if clip_name == "Sprint":
+				_has_dedicated_sprint = true
+			elif clip_name == "Celebrate":
+				_has_dedicated_celebrate = true
 			continue
 		var cfg: Dictionary = clip_sources[clip_name]
 		var found_anim: Animation = null
@@ -747,6 +885,10 @@ func _build_shared_animation_library(sk: Skeleton3D, base_ap: AnimationPlayer, s
 		if found_anim:
 			if clip_name == "Shoot" and used_file == "Chip.fbx":
 				fallback_notes.append("Shoot<-Chip.fbx")
+			elif clip_name == "Sprint":
+				_has_dedicated_sprint = true
+			elif clip_name == "Celebrate":
+				_has_dedicated_celebrate = true
 			var processed := _sanitize_animation(found_anim, cfg)
 			lib.add_animation(clip_name, processed)
 
@@ -767,21 +909,25 @@ func _build_shared_animation_library(sk: Skeleton3D, base_ap: AnimationPlayer, s
 	if not lib.has_animation("Jog_Strafe_Right") and lib.has_animation("Jog_Strafe_Left"):
 		lib.add_animation("Jog_Strafe_Right", _mirror_animation_x(lib.get_animation("Jog_Strafe_Left"), sk))
 
-	# Mirror diagonal clips (probe confirmed: Jog Forward Diagonal = +X/+Z = Fwd-Left; Jog Backward Diagonal = -X/-Z = Back-Right)
+	# Mirror diagonal clips & shift mirrored copy by half a cycle so Left/Right foot phases stay locked
 	if lib.has_animation("Jog_Fwd_Left") and not lib.has_animation("Jog_Fwd_Right"):
-		lib.add_animation("Jog_Fwd_Right", _mirror_animation_x(lib.get_animation("Jog_Fwd_Left"), sk))
+		var fwd_r := _mirror_animation_x(lib.get_animation("Jog_Fwd_Left"), sk)
+		fwd_r = _phase_shift_loop_animation(fwd_r, fwd_r.length * 0.5)
+		lib.add_animation("Jog_Fwd_Right", fwd_r)
 	elif not lib.has_animation("Jog_Fwd_Left") and lib.has_animation("Jog_Forward"):
 		lib.add_animation("Jog_Fwd_Left", lib.get_animation("Jog_Forward").duplicate())
 		lib.add_animation("Jog_Fwd_Right", lib.get_animation("Jog_Forward").duplicate())
 
 	if lib.has_animation("Jog_Back_Right") and not lib.has_animation("Jog_Back_Left"):
-		lib.add_animation("Jog_Back_Left", _mirror_animation_x(lib.get_animation("Jog_Back_Right"), sk))
+		var back_l := _mirror_animation_x(lib.get_animation("Jog_Back_Right"), sk)
+		back_l = _phase_shift_loop_animation(back_l, back_l.length * 0.5)
+		lib.add_animation("Jog_Back_Left", back_l)
 	elif not lib.has_animation("Jog_Back_Right") and lib.has_animation("Jog_Backward"):
 		lib.add_animation("Jog_Back_Right", lib.get_animation("Jog_Backward").duplicate())
 		lib.add_animation("Jog_Back_Left", lib.get_animation("Jog_Backward").duplicate())
 
 	if not lib.has_animation("Sprint") and lib.has_animation("Jog_Forward"):
-		fallback_notes.append("Sprint<-Jog_Forward")
+		fallback_notes.append("Sprint<-Jog_Forward(off-ball);Run_With_Ball(carrier)")
 		lib.add_animation("Sprint", lib.get_animation("Jog_Forward").duplicate())
 
 	if not lib.has_animation("GK_Idle") and lib.has_animation("Idle"):
@@ -842,7 +988,14 @@ static func _extract_animation_from_scene(path: String) -> Animation:
 
 static func _sanitize_animation(anim: Animation, cfg: Dictionary) -> Animation:
 	var out := anim.duplicate() as Animation
-	out.loop_mode = int(cfg.get("loop", Animation.LOOP_NONE))
+	var loop_mode := int(cfg.get("loop", Animation.LOOP_NONE))
+	var trim_start := clampf(float(cfg.get("trim_start", 0.0)), 0.0, maxf(0.0, out.length - 0.05))
+	var raw_trim_end := float(cfg.get("trim_end", -1.0))
+	var trim_end := clampf(raw_trim_end, trim_start + 0.05, out.length) if raw_trim_end > 0.0 else out.length
+	if trim_start > 0.0005 or trim_end < out.length - 0.0005:
+		out = _trim_animation(out, trim_start, trim_end)
+	out.loop_mode = loop_mode
+
 	var strip_xz: bool = bool(cfg.get("strip_xz", true))
 	var max_xz: float = float(cfg.get("max_xz", 0.0))
 	var dive_clamp: float = float(cfg.get("dive_clamp", 0.0))
@@ -875,7 +1028,74 @@ static func _sanitize_animation(anim: Animation, cfg: Dictionary) -> Animation:
 				var dx_c := clampf(kv.x - v0.x, -max_xz, max_xz)
 				var dz_c := clampf(kv.z - v0.z, -max_xz, max_xz)
 				out.track_set_key_value(ti, k, Vector3(v0.x + dx_c, kv.y, v0.z + dz_c))
+
+	var phase_shift := float(cfg.get("phase_shift", 0.0))
+	if loop_mode == Animation.LOOP_LINEAR and phase_shift > 0.0005:
+		out = _phase_shift_loop_animation(out, phase_shift)
 	return out
+
+static func _trim_animation(src: Animation, start_t: float, end_t: float) -> Animation:
+	var new_len := maxf(0.05, end_t - start_t)
+	var dst := Animation.new()
+	dst.length = new_len
+	dst.loop_mode = src.loop_mode
+	for ti in range(src.get_track_count()):
+		var ttype := src.track_get_type(ti)
+		if ttype != Animation.TYPE_POSITION_3D and ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_SCALE_3D:
+			continue
+		var nt := dst.add_track(ttype)
+		dst.track_set_path(nt, src.track_get_path(ti))
+		dst.track_set_interpolation_type(nt, src.track_get_interpolation_type(ti))
+		var kc := src.track_get_key_count(ti)
+		if kc <= 0:
+			continue
+		_insert_sampled_key(dst, nt, src, ti, ttype, 0.0, start_t)
+		for k in range(kc):
+			var kt := src.track_get_key_time(ti, k)
+			if kt > start_t + 0.0005 and kt < end_t - 0.0005:
+				var kv = src.track_get_key_value(ti, k)
+				dst.track_insert_key(nt, kt - start_t, kv)
+		_insert_sampled_key(dst, nt, src, ti, ttype, new_len, end_t)
+	return dst
+
+static func _phase_shift_loop_animation(src: Animation, shift_t: float) -> Animation:
+	var total := src.length
+	if total <= 0.05:
+		return src.duplicate() as Animation
+	var s := fposmod(shift_t, total)
+	if s <= 0.0005 or s >= total - 0.0005:
+		return src.duplicate() as Animation
+
+	var dst := Animation.new()
+	dst.length = total
+	dst.loop_mode = Animation.LOOP_LINEAR
+	for ti in range(src.get_track_count()):
+		var ttype := src.track_get_type(ti)
+		if ttype != Animation.TYPE_POSITION_3D and ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_SCALE_3D:
+			continue
+		var nt := dst.add_track(ttype)
+		dst.track_set_path(nt, src.track_get_path(ti))
+		dst.track_set_interpolation_type(nt, src.track_get_interpolation_type(ti))
+		var kc := src.track_get_key_count(ti)
+		if kc <= 0:
+			continue
+		_insert_sampled_key(dst, nt, src, ti, ttype, 0.0, s)
+		for k in range(kc):
+			var kt := src.track_get_key_time(ti, k)
+			var shifted := fposmod(kt - s, total)
+			if shifted > 0.0005 and shifted < total - 0.0005:
+				var kv = src.track_get_key_value(ti, k)
+				dst.track_insert_key(nt, shifted, kv)
+		_insert_sampled_key(dst, nt, src, ti, ttype, total, s)
+	return dst
+
+static func _insert_sampled_key(dst: Animation, dst_t: int, src: Animation, src_t: int, ttype: int, dst_time: float, sample_time: float) -> void:
+	if ttype == Animation.TYPE_POSITION_3D:
+		dst.position_track_insert_key(dst_t, dst_time, src.position_track_interpolate(src_t, sample_time))
+	elif ttype == Animation.TYPE_ROTATION_3D:
+		dst.rotation_track_insert_key(dst_t, dst_time, src.rotation_track_interpolate(src_t, sample_time).normalized())
+	elif ttype == Animation.TYPE_SCALE_3D:
+		dst.scale_track_insert_key(dst_t, dst_time, src.scale_track_interpolate(src_t, sample_time))
 
 static func _relative_node_path(from_node: Node, to_node: Node) -> String:
 	if not to_node:
@@ -1006,24 +1226,33 @@ static func _build_procedural_celebrate(sk: Skeleton3D, sk_rel_path: String = "S
 			))
 			anim.rotation_track_insert_key(t, kt, (rest_q * delta_q).normalized())
 
-	var hips_idx := _find_bone_by_suffix(sk, "Hips")
-	if hips_idx >= 0:
-		var hips_name := sk.get_bone_name(hips_idx)
-		var h0 := sk.get_bone_rest(hips_idx).origin
-		var ht := anim.add_track(Animation.TYPE_POSITION_3D)
-		anim.track_set_path(ht, NodePath(sk_rel_path + ":" + hips_name))
-		anim.position_track_insert_key(ht, 0.0, h0)
-		anim.position_track_insert_key(ht, 0.25, h0 + Vector3(0.0, 0.28, 0.0))
-		anim.position_track_insert_key(ht, 0.50, h0)
-		anim.position_track_insert_key(ht, 0.80, h0 + Vector3(0.0, 0.24, 0.0))
-		anim.position_track_insert_key(ht, 1.05, h0)
-		anim.position_track_insert_key(ht, 1.80, h0)
+	var add_global_rot := func(bone_suffix: String, keys: Array) -> void:
+		var idx := _find_bone_by_suffix(sk, bone_suffix)
+		if idx < 0:
+			return
+		var actual_name := sk.get_bone_name(idx)
+		var l_rest := sk.get_bone_rest(idx).basis.orthonormalized()
+		var g_rest := sk.get_bone_global_rest(idx).basis.orthonormalized()
+		var g_rest_inv := g_rest.inverse()
+		var t := anim.add_track(Animation.TYPE_ROTATION_3D)
+		anim.track_set_path(t, NodePath(sk_rel_path + ":" + actual_name))
+		for pair in keys:
+			var kt: float = float(pair[0])
+			var d_global: Basis = pair[1]
+			var dl := g_rest_inv * d_global * g_rest
+			var l_pose := (l_rest * dl).orthonormalized()
+			anim.rotation_track_insert_key(t, kt, l_pose.get_rotation_quaternion())
 
+	# Omit Hips track so UpperBodyOneShot Celebrate lifts chest & arms without fighting running legs
 	add_rot.call("Spine2", [[0.0, Vector3.ZERO], [0.3, Vector3(-12.0, 0.0, 0.0)], [1.1, Vector3(-10.0, 0.0, 0.0)], [1.8, Vector3.ZERO]])
-	add_rot.call("LeftArm", [[0.0, Vector3.ZERO], [0.25, Vector3(-135.0, 0.0, -25.0)], [1.15, Vector3(-130.0, 0.0, -20.0)], [1.8, Vector3.ZERO]])
-	add_rot.call("RightArm", [[0.0, Vector3.ZERO], [0.25, Vector3(-135.0, 0.0, 25.0)], [1.15, Vector3(-130.0, 0.0, 20.0)], [1.8, Vector3.ZERO]])
-	add_rot.call("LeftForeArm", [[0.0, Vector3.ZERO], [0.25, Vector3(0.0, 0.0, -18.0)], [1.8, Vector3.ZERO]])
-	add_rot.call("RightForeArm", [[0.0, Vector3.ZERO], [0.25, Vector3(0.0, 0.0, 18.0)], [1.8, Vector3.ZERO]])
+	var l_down := Basis(Vector3.RIGHT, deg_to_rad(-6.0)) * Basis(Vector3.BACK, deg_to_rad(-76.0))
+	var r_down := Basis(Vector3.RIGHT, deg_to_rad(-6.0)) * Basis(Vector3.BACK, deg_to_rad(76.0))
+	var l_v_up := Basis(Vector3.RIGHT, deg_to_rad(18.0)) * Basis(Vector3.BACK, deg_to_rad(62.0))
+	var r_v_up := Basis(Vector3.RIGHT, deg_to_rad(18.0)) * Basis(Vector3.BACK, deg_to_rad(-62.0))
+	add_global_rot.call("LeftArm", [[0.0, l_down], [0.25, l_v_up], [1.15, l_v_up], [1.8, l_down]])
+	add_global_rot.call("RightArm", [[0.0, r_down], [0.25, r_v_up], [1.15, r_v_up], [1.8, r_down]])
+	add_global_rot.call("LeftForeArm", [[0.0, Basis(Vector3.RIGHT, deg_to_rad(-16.0))], [0.25, Basis.IDENTITY], [1.15, Basis.IDENTITY], [1.8, Basis(Vector3.RIGHT, deg_to_rad(-16.0))]])
+	add_global_rot.call("RightForeArm", [[0.0, Basis(Vector3.RIGHT, deg_to_rad(-16.0))], [0.25, Basis.IDENTITY], [1.15, Basis.IDENTITY], [1.8, Basis(Vector3.RIGHT, deg_to_rad(-16.0))]])
 	return anim
 
 static func _build_procedural_flag_raise(sk: Skeleton3D, sk_rel_path: String = "Skeleton3D") -> Animation:
@@ -1053,10 +1282,9 @@ static func _build_procedural_flag_raise(sk: Skeleton3D, sk_rel_path: String = "
 
 	var r_arm_rest := Basis(Vector3.BACK, deg_to_rad(76.0)) # relaxed down at right hip
 	var r_arm_up := Basis(Vector3.RIGHT, deg_to_rad(14.0)) * Basis(Vector3.BACK, deg_to_rad(-76.0)) # straight overhead & slightly forward
-	var l_arm_down := Basis(Vector3.RIGHT, deg_to_rad(-6.0)) * Basis(Vector3.BACK, deg_to_rad(-76.0)) # relaxed down at left hip
-	var l_fore_soft := Basis(Vector3.RIGHT, deg_to_rad(-18.0))
 	var r_fore_soft := Basis(Vector3.RIGHT, deg_to_rad(4.0))
 
+	# Only key RightArm/RightForeArm — UpperBodyOneShot bone filter keeps legs, spine, head, and LeftArm running naturally!
 	add_global_rot.call("RightArm", [
 		[0.0, r_arm_rest],
 		[0.24, r_arm_up],
@@ -1068,19 +1296,6 @@ static func _build_procedural_flag_raise(sk: Skeleton3D, sk_rel_path: String = "
 		[0.24, Basis.IDENTITY],
 		[1.82, Basis.IDENTITY],
 		[2.20, r_fore_soft],
-	])
-	# Explicitly key LeftArm/LeftForeArm down at side so OneShot never leaves LeftArm in T-pose
-	add_global_rot.call("LeftArm", [
-		[0.0, l_arm_down],
-		[0.24, l_arm_down],
-		[1.82, l_arm_down],
-		[2.20, l_arm_down],
-	])
-	add_global_rot.call("LeftForeArm", [
-		[0.0, l_fore_soft],
-		[0.24, l_fore_soft],
-		[1.82, l_fore_soft],
-		[2.20, l_fore_soft],
 	])
 	return anim
 
@@ -1196,6 +1411,7 @@ func _build_animation_tree() -> void:
 	bs.max_space = Vector2(5.0, 8.5)
 	bs.auto_triangles = true
 	bs.blend_mode = AnimationNodeBlendSpace2D.BLEND_MODE_INTERPOLATED
+	bs.sync = true
 
 	var add_bs_pt := func(pos_v: Vector2, clip: String) -> void:
 		var node := AnimationNodeAnimation.new()
@@ -1217,34 +1433,111 @@ func _build_animation_tree() -> void:
 	add_bs_pt.call(Vector2(4.0, 0.0), strafe_r_clip)
 	add_bs_pt.call(Vector2(0.0, 7.2), "Sprint")
 
+	var ease_curve := _get_ease_curve()
 	var loco_scale := AnimationNodeTimeScale.new()
-	var action_anim := AnimationNodeAnimation.new()
-	action_anim.animation = &"Pass"
-	var action_scale := AnimationNodeTimeScale.new()
-	var one_shot := AnimationNodeOneShot.new()
-	one_shot.fadein_time = 0.08
-	one_shot.fadeout_time = 0.16
-	one_shot.mix_mode = AnimationNodeOneShot.MIX_MODE_BLEND
-	one_shot.autorestart = false
 
-	blend_tree.add_node(&"Locomotion", bs, Vector2(-420, 0))
-	blend_tree.add_node(&"LocoTimeScale", loco_scale, Vector2(-180, 0))
-	blend_tree.add_node(&"ActionAnim", action_anim, Vector2(-420, 200))
-	blend_tree.add_node(&"ActionTimeScale", action_scale, Vector2(-180, 200))
-	blend_tree.add_node(&"ActionOneShot", one_shot, Vector2(60, 60))
+	# Dual alternating OneShot slots for smooth A <-> B cross-fading (e.g. Trip -> StandingUp, Receive -> Pass)
+	var action_anim_a := AnimationNodeAnimation.new()
+	action_anim_a.animation = &"Pass"
+	var action_scale_a := AnimationNodeTimeScale.new()
+	var one_shot_a := AnimationNodeOneShot.new()
+	one_shot_a.fadein_time = ACTION_FADE_IN_SEC
+	one_shot_a.fadeout_time = ACTION_FADE_OUT_SEC
+	one_shot_a.fadein_curve = ease_curve
+	one_shot_a.fadeout_curve = ease_curve
+	one_shot_a.mix_mode = AnimationNodeOneShot.MIX_MODE_BLEND
+	one_shot_a.autorestart = false
 
-	blend_tree.connect_node(&"LocoTimeScale", 0, &"Locomotion")
-	blend_tree.connect_node(&"ActionTimeScale", 0, &"ActionAnim")
-	blend_tree.connect_node(&"ActionOneShot", 0, &"LocoTimeScale")
-	blend_tree.connect_node(&"ActionOneShot", 1, &"ActionTimeScale")
-	blend_tree.connect_node(&"output", 0, &"ActionOneShot")
+	var action_anim_b := AnimationNodeAnimation.new()
+	action_anim_b.animation = &"Pass"
+	var action_scale_b := AnimationNodeTimeScale.new()
+	var one_shot_b := AnimationNodeOneShot.new()
+	one_shot_b.fadein_time = ACTION_FADE_IN_SEC
+	one_shot_b.fadeout_time = ACTION_FADE_OUT_SEC
+	one_shot_b.fadein_curve = ease_curve
+	one_shot_b.fadeout_curve = ease_curve
+	one_shot_b.mix_mode = AnimationNodeOneShot.MIX_MODE_BLEND
+	one_shot_b.autorestart = false
+
+	# Dedicated upper-body bone-filtered OneShot so FlagRaise & procedural Celebrate never freeze running legs
+	var upper_anim := AnimationNodeAnimation.new()
+	upper_anim.animation = &"FlagRaise" if is_custom_role else &"Celebrate"
+	var upper_scale := AnimationNodeTimeScale.new()
+	var upper_one_shot := AnimationNodeOneShot.new()
+	upper_one_shot.fadein_time = UPPER_FADE_IN_SEC
+	upper_one_shot.fadeout_time = UPPER_FADE_OUT_SEC
+	upper_one_shot.fadein_curve = ease_curve
+	upper_one_shot.fadeout_curve = ease_curve
+	upper_one_shot.mix_mode = AnimationNodeOneShot.MIX_MODE_BLEND
+	upper_one_shot.autorestart = false
+	upper_one_shot.filter_enabled = true
+
+	var sk := _find_first_of_type(skinned_root, "Skeleton3D") as Skeleton3D
+	var filter_suffixes: PackedStringArray = (
+		PackedStringArray(["RightArm", "RightForeArm"]) if is_custom_role
+		else PackedStringArray(["Spine2", "LeftArm", "RightArm", "LeftForeArm", "RightForeArm"])
+	)
+	upper_body_filter_paths = PackedStringArray()
+	if sk:
+		for suf in filter_suffixes:
+			var bidx := _find_bone_by_suffix(sk, suf)
+			if bidx >= 0:
+				var fpath := _sk_rel_path_cached + ":" + sk.get_bone_name(bidx)
+				upper_one_shot.set_filter_path(NodePath(fpath), true)
+				upper_body_filter_paths.append(fpath)
+
+	blend_tree.add_node(&"Locomotion", bs, Vector2(-680, 0))
+	var use_carrier_blend := (not _has_dedicated_sprint) and _cached_anim_lib and _cached_anim_lib.has_animation("Run_With_Ball")
+	if use_carrier_blend:
+		var rwb_anim := AnimationNodeAnimation.new()
+		rwb_anim.animation = &"Run_With_Ball"
+		var on_ball_blend := AnimationNodeBlend2.new()
+		on_ball_blend.sync = true
+		blend_tree.add_node(&"RunWithBall", rwb_anim, Vector2(-680, 180))
+		blend_tree.add_node(&"OnBallBlend", on_ball_blend, Vector2(-480, 40))
+		blend_tree.connect_node(&"OnBallBlend", 0, &"Locomotion")
+		blend_tree.connect_node(&"OnBallBlend", 1, &"RunWithBall")
+		blend_tree.add_node(&"LocoTimeScale", loco_scale, Vector2(-300, 40))
+		blend_tree.connect_node(&"LocoTimeScale", 0, &"OnBallBlend")
+	else:
+		blend_tree.add_node(&"LocoTimeScale", loco_scale, Vector2(-360, 0))
+		blend_tree.connect_node(&"LocoTimeScale", 0, &"Locomotion")
+
+	blend_tree.add_node(&"ActionAnimA", action_anim_a, Vector2(-420, 260))
+	blend_tree.add_node(&"ActionScaleA", action_scale_a, Vector2(-220, 260))
+	blend_tree.add_node(&"OneShotA", one_shot_a, Vector2(-20, 60))
+
+	blend_tree.add_node(&"ActionAnimB", action_anim_b, Vector2(-220, 440))
+	blend_tree.add_node(&"ActionScaleB", action_scale_b, Vector2(-20, 440))
+	blend_tree.add_node(&"OneShotB", one_shot_b, Vector2(180, 120))
+
+	blend_tree.add_node(&"UpperAnim", upper_anim, Vector2(180, 360))
+	blend_tree.add_node(&"UpperScale", upper_scale, Vector2(360, 360))
+	blend_tree.add_node(&"UpperBodyOneShot", upper_one_shot, Vector2(440, 120))
+
+	blend_tree.connect_node(&"ActionScaleA", 0, &"ActionAnimA")
+	blend_tree.connect_node(&"OneShotA", 0, &"LocoTimeScale")
+	blend_tree.connect_node(&"OneShotA", 1, &"ActionScaleA")
+
+	blend_tree.connect_node(&"ActionScaleB", 0, &"ActionAnimB")
+	blend_tree.connect_node(&"OneShotB", 0, &"OneShotA")
+	blend_tree.connect_node(&"OneShotB", 1, &"ActionScaleB")
+
+	blend_tree.connect_node(&"UpperScale", 0, &"UpperAnim")
+	blend_tree.connect_node(&"UpperBodyOneShot", 0, &"OneShotB")
+	blend_tree.connect_node(&"UpperBodyOneShot", 1, &"UpperScale")
+	blend_tree.connect_node(&"output", 0, &"UpperBodyOneShot")
 
 	anim_tree.tree_root = blend_tree
 	anim_tree.anim_player = anim_tree.get_path_to(anim_player)
 	anim_tree.active = true
 	anim_tree.set(&"parameters/Locomotion/blend_position", Vector2.ZERO)
 	anim_tree.set(&"parameters/LocoTimeScale/scale", 1.0)
-	anim_tree.set(&"parameters/ActionTimeScale/scale", 1.0)
+	if use_carrier_blend:
+		anim_tree.set(&"parameters/OnBallBlend/blend_amount", 0.0)
+	anim_tree.set(&"parameters/ActionScaleA/scale", slot_scales[0])
+	anim_tree.set(&"parameters/ActionScaleB/scale", slot_scales[1])
+	anim_tree.set(&"parameters/UpperScale/scale", 1.0)
 
 func _apply_kit_uniforms() -> void:
 	cloth_meshes.clear()
@@ -1367,13 +1660,31 @@ func update_motion(
 			if cm and is_instance_valid(cm):
 				cm.set_instance_shader_parameter("run_speed", smoothed_speed)
 
-	# Drive active one-shot countdown & Trip -> StandingUp follow-up chaining
+	# Pending abort timer uses wall-clock delta to match AnimationNodeOneShot fade-in time
+	if pending_abort_slot >= 0 and pending_abort_timer > 0.0:
+		pending_abort_timer = maxf(0.0, pending_abort_timer - clamped_delta)
+		if pending_abort_timer <= 0.0:
+			var abort_name := &"parameters/OneShotA/request" if pending_abort_slot == 0 else &"parameters/OneShotB/request"
+			if using_skinned_model and anim_tree:
+				anim_tree.set(abort_name, AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
+			slot_timers[pending_abort_slot] = 0.0
+			pending_abort_slot = -1
+
+	# Drive active one-shot countdowns & Trip -> StandingUp follow-up chaining
 	if is_playback_active:
 		var scaled_dt := clamped_delta * playback_speed_mult
+		for si in range(2):
+			if slot_timers[si] > 0.0:
+				slot_timers[si] = maxf(0.0, slot_timers[si] - scaled_dt)
+		if active_upper_timer > 0.0:
+			active_upper_timer = maxf(0.0, active_upper_timer - scaled_dt)
+			if active_upper_timer <= 0.0:
+				active_upper_action = &""
 		if active_action_timer > 0.0:
 			active_action_timer = maxf(0.0, active_action_timer - scaled_dt)
 			if active_action_timer <= 0.0:
 				active_action = &""
+				active_action_slot = -1
 		if followup_countdown > 0.0 and pending_followup_action != &"":
 			followup_countdown = maxf(0.0, followup_countdown - scaled_dt)
 			if followup_countdown <= 0.0:
@@ -1383,17 +1694,29 @@ func update_motion(
 
 	if using_skinned_model and anim_tree:
 		anim_tree.set(&"parameters/Locomotion/blend_position", smoothed_loco_vec)
+		var use_carrier_blend := (not _has_dedicated_sprint) and _cached_anim_lib and _cached_anim_lib.has_animation("Run_With_Ball")
+		if use_carrier_blend:
+			var want_on_ball := 0.0
+			if has_ball and smoothed_loco_vec.y > 1.8 and smoothed_speed > 2.0:
+				want_on_ball = smoothstep(2.0, 4.2, smoothed_loco_vec.y)
+			on_ball_blend_weight = want_on_ball if p_discontinuous else lerpf(on_ball_blend_weight, want_on_ball, 1.0 - exp(-9.0 * clamped_delta))
+			anim_tree.set(&"parameters/OnBallBlend/blend_amount", on_ball_blend_weight)
+
 		if is_playback_active:
 			var loco_mult := 1.0
 			var mag := smoothed_loco_vec.length()
 			if mag >= 0.45:
-				var ref_speed := lerpf(3.1, 6.2, clampf((mag - 1.5) / 6.0, 0.0, 1.0))
-				loco_mult = clampf(mag / ref_speed, 0.68, 1.45)
+				var ref_speed := _compute_loco_ref_speed(smoothed_loco_vec, on_ball_blend_weight)
+				loco_mult = clampf(mag / maxf(ref_speed, 0.5), LOCO_SCALE_MIN, LOCO_SCALE_MAX)
 			anim_tree.set(&"parameters/LocoTimeScale/scale", loco_mult * playback_speed_mult)
-			anim_tree.set(&"parameters/ActionTimeScale/scale", current_action_scale * playback_speed_mult)
+			anim_tree.set(&"parameters/ActionScaleA/scale", slot_scales[0] * playback_speed_mult)
+			anim_tree.set(&"parameters/ActionScaleB/scale", slot_scales[1] * playback_speed_mult)
+			anim_tree.set(&"parameters/UpperScale/scale", upper_action_scale * playback_speed_mult)
 		else:
 			anim_tree.set(&"parameters/LocoTimeScale/scale", 0.0)
-			anim_tree.set(&"parameters/ActionTimeScale/scale", 0.0)
+			anim_tree.set(&"parameters/ActionScaleA/scale", 0.0)
+			anim_tree.set(&"parameters/ActionScaleB/scale", 0.0)
+			anim_tree.set(&"parameters/UpperScale/scale", 0.0)
 
 		# Subtle body lean/banking on skinned rig (suppressed on dives, trips, standing up, tackles)
 		if model_pivot:
@@ -1490,7 +1813,36 @@ func _update_fallback_pose(delta: float) -> void:
 	model_pivot.rotation.x = lean_x
 	model_pivot.rotation.z = roll_z
 
+func _compute_loco_ref_speed(loco_v: Vector2, rwb_weight: float) -> float:
+	var mag := loco_v.length()
+	if mag < 0.001:
+		return float(CLIP_REF_SPEEDS[&"Jog_Forward"])
+	var nx := loco_v.x / mag
+	var ny := loco_v.y / mag
+	var wx := nx * nx
+	var wy := ny * ny
+	var side_spd := float(CLIP_REF_SPEEDS[&"GK_Sidestep_Left" if is_gk else &"Jog_Strafe_Left"]) if nx < 0.0 else float(CLIP_REF_SPEEDS[&"GK_Sidestep_Right" if is_gk else &"Jog_Strafe_Right"])
+	var fwd_base := float(CLIP_REF_SPEEDS[&"Jog_Forward"])
+	if ny >= 0.0 and mag > 4.2:
+		var sprint_spd := 6.5 if _has_dedicated_sprint else float(CLIP_REF_SPEEDS[&"Sprint"])
+		fwd_base = lerpf(fwd_base, sprint_spd, clampf((mag - 4.2) / 3.0, 0.0, 1.0))
+	var vert_spd := fwd_base if ny >= 0.0 else float(CLIP_REF_SPEEDS[&"Jog_Backward"])
+	var ref_spd := vert_spd * wy + side_spd * wx
+	if rwb_weight > 0.001:
+		ref_spd = lerpf(ref_spd, float(CLIP_REF_SPEEDS[&"Run_With_Ball"]), rwb_weight)
+	return ref_spd
+
+func _is_upper_body_action(action_name: StringName) -> bool:
+	if action_name == &"FlagRaise":
+		return true
+	if action_name == &"Celebrate" and not _has_dedicated_celebrate:
+		return true
+	return false
+
 func trigger_action(action_name: StringName) -> void:
+	if _is_upper_body_action(action_name):
+		_fire_action_immediate(action_name)
+		return
 	# Do not interrupt higher-priority active action (e.g., Receive cancelling Shoot or GK_Dive)
 	if active_action != &"" and active_action_timer > 0.0:
 		var cur_pri := int(ACTION_PRIORITY.get(active_action, 2))
@@ -1503,27 +1855,87 @@ func trigger_action(action_name: StringName) -> void:
 
 func _fire_action_immediate(action_name: StringName) -> void:
 	var clip_str := String(action_name)
-	active_action = action_name
-	var act_scale := float(ACTION_TIME_SCALES.get(action_name, 1.6))
+	var act_scale := float(ACTION_TIME_SCALES.get(action_name, 1.5))
 
 	if using_skinned_model and anim_tree and _cached_anim_lib and _cached_anim_lib.has_animation(clip_str):
 		var clip_anim := _cached_anim_lib.get_animation(clip_str)
 		var play_len := (clip_anim.length / maxf(act_scale, 0.1)) if clip_anim else float(ACTION_DURATIONS.get(action_name, 0.7))
-		active_action_timer = clampf(play_len, 0.25, 2.2)
-
 		var blend_tree := anim_tree.tree_root as AnimationNodeBlendTree
-		if blend_tree:
-			var action_node := blend_tree.get_node(&"ActionAnim") as AnimationNodeAnimation
-			if action_node:
-				action_node.animation = action_name
+
+		# Upper-body bone-filtered path (FlagRaise & procedural Celebrate keep running legs alive!)
+		if _is_upper_body_action(action_name):
+			active_upper_action = action_name
+			active_upper_timer = clampf(play_len, 0.25, 2.6)
+			upper_action_scale = act_scale
+			if blend_tree:
+				var u_node := blend_tree.get_node(&"UpperAnim") as AnimationNodeAnimation
+				if u_node:
+					u_node.animation = action_name
+			anim_tree.set(&"parameters/UpperScale/scale", upper_action_scale * playback_speed_mult if is_playback_active else 0.0)
+			anim_tree.set(&"parameters/UpperBodyOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+			return
+
+		active_action = action_name
+		active_action_timer = clampf(play_len, 0.25, 2.2)
 		current_action_scale = act_scale
-		anim_tree.set(&"parameters/ActionTimeScale/scale", current_action_scale * playback_speed_mult if is_playback_active else 0.0)
-		anim_tree.set(&"parameters/ActionOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+
+		var is_snappy := (action_name == &"Tackle" or action_name == &"GK_Dive_Left" or action_name == &"GK_Dive_Right")
+		var fade_in := SNAPPY_FADE_IN_SEC if is_snappy else ACTION_FADE_IN_SEC
+		var prev_slot := active_action_slot
+		var next_slot := (1 - prev_slot) if prev_slot >= 0 else 0
+		active_action_slot = next_slot
+		slot_scales[next_slot] = act_scale
+		slot_timers[next_slot] = active_action_timer
+
+		if blend_tree:
+			var next_anim_name := &"ActionAnimA" if next_slot == 0 else &"ActionAnimB"
+			var next_os_name := &"OneShotA" if next_slot == 0 else &"OneShotB"
+			var prev_os_name := &"OneShotB" if next_slot == 0 else &"OneShotA"
+			var next_anim_node := blend_tree.get_node(next_anim_name) as AnimationNodeAnimation
+			var next_os := blend_tree.get_node(next_os_name) as AnimationNodeOneShot
+			var prev_os := blend_tree.get_node(prev_os_name) as AnimationNodeOneShot
+			if next_anim_node:
+				next_anim_node.animation = action_name
+
+			var prev_active := (prev_slot >= 0 and slot_timers[prev_slot] > 0.08)
+			if prev_slot == 0 and next_slot == 1 and prev_active:
+				# Downstream B fades smoothly over upstream A, then A aborts cleanly once hidden
+				if next_os:
+					next_os.fadein_time = fade_in
+					next_os.fadeout_time = ACTION_FADE_OUT_SEC
+				anim_tree.set(&"parameters/ActionScaleB/scale", act_scale * playback_speed_mult if is_playback_active else 0.0)
+				anim_tree.set(&"parameters/OneShotB/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+				pending_abort_slot = 0
+				pending_abort_timer = fade_in + 0.06
+			elif prev_slot == 1 and next_slot == 0 and prev_active:
+				# Upstream A activates immediately underneath B while B S-curve fades out -> pure B->A cross-fade
+				if next_os:
+					next_os.fadein_time = 0.0
+					next_os.fadeout_time = ACTION_FADE_OUT_SEC
+				if prev_os:
+					prev_os.fadeout_time = fade_in
+				anim_tree.set(&"parameters/ActionScaleA/scale", act_scale * playback_speed_mult if is_playback_active else 0.0)
+				anim_tree.set(&"parameters/OneShotA/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+				anim_tree.set(&"parameters/OneShotB/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+				slot_timers[1] = 0.0
+				pending_abort_slot = -1
+				pending_abort_timer = 0.0
+			else:
+				if next_os:
+					next_os.fadein_time = fade_in
+					next_os.fadeout_time = ACTION_FADE_OUT_SEC
+				var next_scale_param := &"parameters/ActionScaleA/scale" if next_slot == 0 else &"parameters/ActionScaleB/scale"
+				var next_req_param := &"parameters/OneShotA/request" if next_slot == 0 else &"parameters/OneShotB/request"
+				anim_tree.set(next_scale_param, act_scale * playback_speed_mult if is_playback_active else 0.0)
+				anim_tree.set(next_req_param, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+				pending_abort_slot = -1
+				pending_abort_timer = 0.0
 
 		if action_name == &"Trip" and _cached_anim_lib.has_animation("StandingUp"):
 			pending_followup_action = &"StandingUp"
-			followup_countdown = maxf(0.18, play_len - 0.12)
+			followup_countdown = maxf(0.18, play_len - 0.16)
 	else:
+		active_action = action_name
 		fallback_action = action_name
 		fallback_action_duration = float(ACTION_DURATIONS.get(action_name, 0.7))
 		fallback_action_timer = fallback_action_duration
@@ -1534,9 +1946,17 @@ func _fire_action_immediate(action_name: StringName) -> void:
 
 func clear_one_shots() -> void:
 	if using_skinned_model and anim_tree:
-		anim_tree.set(&"parameters/ActionOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
+		anim_tree.set(&"parameters/OneShotA/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
+		anim_tree.set(&"parameters/OneShotB/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
+		anim_tree.set(&"parameters/UpperBodyOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
 	active_action = &""
 	active_action_timer = 0.0
+	active_action_slot = -1
+	slot_timers = [0.0, 0.0]
+	pending_abort_slot = -1
+	pending_abort_timer = 0.0
+	active_upper_action = &""
+	active_upper_timer = 0.0
 	pending_followup_action = &""
 	followup_countdown = 0.0
 	fallback_action = &""
@@ -1554,6 +1974,8 @@ func reset_motion() -> void:
 	smoothed_speed = 0.0
 	smoothed_loco_vec = Vector2.ZERO
 	stride_phase = 0.0
+	has_ball = false
+	on_ball_blend_weight = 0.0
 	if model_pivot and using_skinned_model:
 		model_pivot.rotation.x = 0.0
 		model_pivot.rotation.z = 0.0
@@ -1561,6 +1983,8 @@ func reset_motion() -> void:
 	if using_skinned_model and anim_tree:
 		anim_tree.set(&"parameters/Locomotion/blend_position", Vector2.ZERO)
 		anim_tree.set(&"parameters/LocoTimeScale/scale", 1.0)
+		if (not _has_dedicated_sprint) and _cached_anim_lib and _cached_anim_lib.has_animation("Run_With_Ball"):
+			anim_tree.set(&"parameters/OnBallBlend/blend_amount", 0.0)
 
 static func _find_first_of_type(node: Node, type_name: String) -> Node:
 	if node.get_class() == type_name:
